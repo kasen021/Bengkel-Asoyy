@@ -280,7 +280,7 @@ R('POST', '/api/shops', ({ body, uid, ip }) => {
   const meta = {
     id, ownerId: uid, created: Date.now(),
     name: str(body.name, 60, 3), address: str(body.address, 200, 3),
-    description: str(body.description ?? '', 300),
+    description: str(body.description ?? '', 300), contact: str(body.contact ?? '', 120),
     lat: num(body.lat, -90, 90), lng: num(body.lng, -180, 180),
   };
   plainWrite(id, 'shop', meta);
@@ -294,13 +294,18 @@ R('POST', '/api/shops', ({ body, uid, ip }) => {
 R('GET', '/api/shops/:id', ({ params, uid }) => {
   const m = shopOf(params.id);
   return {
-    id: m.id, name: m.name, address: m.address, description: m.description, lat: m.lat, lng: m.lng,
+    id: m.id, name: m.name, address: m.address, description: m.description, contact: m.contact || '', lat: m.lat, lng: m.lng,
     products: plainRead(m.id, 'products', []), admins: publicAdmins(m.id),
     isAdmin: isAdmin(m.id, uid), isOwner: m.ownerId === uid, today: todayWIB(),
   };
 });
 
 /* --- produk / jualan hari ini --- */
+function photoOf(v) {
+  if (v == null || v === '') return '';
+  if (typeof v !== 'string' || v.length > 45000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(v)) throw bad('Foto harus JPEG kecil (maks ~30 KB)');
+  return v;
+}
 function productFrom(body) {
   const payment = body.payment;
   if (!['cod', 'online', 'both'].includes(payment)) throw bad('Pembayaran harus cod / online / both');
@@ -309,7 +314,7 @@ function productFrom(body) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw bad('Tanggal tidak valid');
   return {
     name: str(body.name, 80, 2), category: body.category, price: num(body.price, 0, 1e9, true),
-    stock: num(body.stock, 0, 9999, true), payment, date, note: str(body.note ?? '', 200),
+    stock: num(body.stock, 0, 9999, true), payment, date, note: str(body.note ?? '', 200), photo: photoOf(body.photo),
   };
 }
 R('POST', '/api/shops/:id/products', ({ params, body, uid }) => {
@@ -317,6 +322,7 @@ R('POST', '/api/shops/:id/products', ({ params, body, uid }) => {
   const prods = plainRead(params.id, 'products', []);
   if (prods.length >= 300) throw bad('Maksimal 300 produk');
   const p = { id: rid(4), ...productFrom(body) };
+  if (p.photo && prods.filter((x) => x.photo).length >= 20) throw bad('Maksimal 20 produk berfoto per bengkel');
   prods.push(p); plainWrite(params.id, 'products', prods);
   return p;
 }, true);
@@ -492,7 +498,7 @@ R('GET', '/api/shops/:id/threads', ({ params, uid }) => {
 /* ------------------------------------------------------------------ HTTP server */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 function secHeaders(res) {
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -517,7 +523,7 @@ function readBody(req) {
     req.on('data', (c) => {
       n += c.length;
       if (over) return; // buang sisa data (dibatasi requestTimeout), jangan simpan
-      if (n > 32768) { over = true; chunks.length = 0; reject(new HttpError(413, 'Body terlalu besar')); return; }
+      if (n > (/\/products/.test(req.url || '') ? 65536 : 32768)) { over = true; chunks.length = 0; reject(new HttpError(413, 'Body terlalu besar')); return; }
       chunks.push(c);
     });
     req.on('end', () => {

@@ -75,6 +75,29 @@ async function geocode(q) { // pencarian alamat real-time (OpenStreetMap Nominat
   const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=id&q=' + encodeURIComponent(q));
   return r.json();
 }
+const gmapsOpen = (s) => `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
+const gmapsRoute = (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}`;
+function shrinkPhoto(file, max = 360) { // kecilkan foto di perangkat (JPEG ~20 KB) sebelum dikirim
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onerror = () => rej(new Error('Gagal membaca foto'));
+    fr.onload = () => {
+      const img = new Image();
+      img.onerror = () => rej(new Error('Berkas bukan gambar'));
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        let q = 0.72, d = c.toDataURL('image/jpeg', q);
+        while (d.length > 40000 && q > 0.3) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
+        d.length > 44000 ? rej(new Error('Foto terlalu besar, coba foto lain')) : res(d);
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+const phHtml = (p) => p.photo ? `<img class="ph" src="${esc(p.photo)}" alt="${esc(p.name)}">` : '<div class="ph none">🔩</div>';
 function mkMap(el, lat, lng, zoom) {
   if (map) { map.remove(); map = null; }
   map = L.map(el).setView([lat, lng], zoom);
@@ -100,22 +123,38 @@ window.addEventListener('hashchange', route);
 
 /* ------------------------------------------------------------ beranda: peta + daftar */
 async function viewHome() {
-  app.innerHTML = `<h1>Cari bengkel & sparepart terdekat</h1>
+  app.innerHTML = `<section class="hero"><h1>Cari bengkel & sparepart motor terdekat</h1>
+  <p class="lead">Lihat bengkel di peta, cek jualan hari ini, lalu chat atau pesan. Tanpa email dan tanpa nomor HP.</p>
+  <div class="two">
+   <div class="card pick"><h3>🛒 Saya pembeli</h3><ol class="steps">
+    <li>Klik <b>Akun → Buat akun baru</b>. Tunggu sebentar, kunci akun dibuat di HP/browser Anda. Simpan cadangannya.</li>
+    <li>Cari bengkel di bawah atau tekan <b>📍 Lokasi saya</b>.</li>
+    <li>Buka bengkel → pilih barang → <b>Kirim pesanan</b> atau <b>💬 Chat bengkel</b>.</li></ol>
+    <a href="#/account" class="btn">Buat akun pembeli</a></div>
+   <div class="card pick"><h3>🔧 Saya penjual / pemilik bengkel</h3><ol class="steps">
+    <li>Klik <b>Akun → Buat akun baru</b> (sama seperti pembeli).</li>
+    <li>Klik <b>Daftarkan bengkel</b>: isi nama, cari alamat, geser titik di peta.</li>
+    <li>Buka <b>Dasbor</b> → tambah jualan (foto, harga, stok) → set status <b>Online</b>. Balas chat & pesanan di sana.</li></ol>
+    <a href="#/new-shop" class="btn">Daftarkan bengkel</a></div>
+  </div></section>
+  <h2>Bengkel di sekitar Anda</h2>
   <div class="row card"><input id="q" placeholder="Cari bengkel / alamat / barang (mis. knalpot)" class="grow"><button id="go">Cari</button><button class="sec" id="loc">📍 Lokasi saya</button></div>
-  <div id="map" class="map"></div><div id="list" class="grid"></div>`;
+  <div id="map" class="map big"></div><div id="list" class="grid"></div>`;
   let shops = [];
   const load = async () => {
     const p = new URLSearchParams({ q: $('#q').value });
     if (userPos) { p.set('lat', userPos.lat); p.set('lng', userPos.lng); }
     shops = await api('/api/shops?' + p);
-    $('#list').innerHTML = shops.length ? shops.map((s) => `<a class="card" href="#/shop/${s.id}"><h3>${esc(s.name)}</h3>
-      <div class="mut">${esc(s.address)}</div><div class="row">
-      ${s.distanceKm != null ? `<span class="badge">${s.distanceKm} km</span>` : ''}
-      <span class="badge">${s.productsToday} jualan hari ini</span>${s.adminsOnline ? '<span class="badge b-online">admin online</span>' : '<span class="badge b-offline">admin offline</span>'}</div></a>`).join('') : '<p class="mut">Belum ada bengkel. Jadilah yang pertama mendaftar!</p>';
+    $('#list').innerHTML = shops.length ? shops.map((s) => `<div class="card shopcard"><a href="#/shop/${s.id}"><h3>🏍️ ${esc(s.name)}</h3></a>
+      <div class="mut">📍 ${esc(s.address)}</div><div class="row">
+      ${s.distanceKm != null ? `<span class="badge">${s.distanceKm} km dari Anda</span>` : ''}
+      <span class="badge">${s.productsToday} jualan hari ini</span>${s.adminsOnline ? '<span class="badge b-online">admin online</span>' : '<span class="badge b-offline">admin offline</span>'}</div>
+      <div class="row"><a class="btn" href="#/shop/${s.id}">Lihat & chat</a><a class="btn sec" target="_blank" rel="noopener" href="${gmapsRoute(s)}">🧭 Rute</a></div></div>`).join('') : '<p class="mut">Belum ada bengkel. Jadilah yang pertama mendaftar!</p>';
     if (hasLeaflet()) {
-      const c = userPos || (shops[0] ? { lat: shops[0].lat, lng: shops[0].lng } : { lat: -6.2, lng: 106.82 });
-      mkMap('map', c.lat, c.lng, userPos || shops.length ? 12 : 5);
-      shops.forEach((s) => L.marker([s.lat, s.lng]).addTo(map).bindPopup(`<b>${esc(s.name)}</b><br>${s.productsToday} jualan hari ini<br><a href="#/shop/${s.id}">Buka</a>`));
+      const c = userPos || (shops[0] ? { lat: shops[0].lat, lng: shops[0].lng } : { lat: -2.5, lng: 118 });
+      mkMap('map', c.lat, c.lng, userPos || shops.length ? 13 : 5);
+      if (shops.length > 1) map.fitBounds(shops.map((x) => [x.lat, x.lng]).concat(userPos ? [[userPos.lat, userPos.lng]] : []), { padding: [30, 30], maxZoom: 15 });
+      shops.forEach((s) => L.marker([s.lat, s.lng]).addTo(map).bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.address)}<br>${s.productsToday} jualan hari ini<br><a href="#/shop/${s.id}">Buka bengkel</a> · <a target="_blank" rel="noopener" href="${gmapsRoute(s)}">Rute</a>`));
       if (userPos) L.circleMarker([userPos.lat, userPos.lng], { radius: 8 }).addTo(map).bindPopup('Lokasi Anda');
     } else $('#map').outerHTML = '<p class="mut">Peta tidak termuat (butuh internet ke unpkg/OSM). Daftar bengkel tetap bisa dipakai.</p>';
   };
@@ -131,22 +170,24 @@ async function viewShop(id) {
   const todays = s.products.filter((p) => p.date === meta.today);
   const shareText = () => `🏍️ ${s.name} — jualan ${fmtDate(meta.today)} (${meta.today})\n` + (todays.length ? todays.map((p) => `• ${p.name} — ${rp(p.price)} (${p.payment === 'both' ? 'COD/Online' : p.payment.toUpperCase()})`).join('\n') : '(belum ada jualan hari ini)') + `\n📍 ${s.address}\n💬 Chat tanpa nomor: ${location.origin}/#/shop/${s.id}`;
   app.innerHTML = `<div class="row"><h1>${esc(s.name)}</h1></div>
-  <div class="mut">${esc(s.address)} • <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lng}#map=17/${s.lat}/${s.lng}">lihat peta</a></div>
   <p>${esc(s.description)}</p>
+  <div class="card loc"><h3>📍 Lokasi bengkel</h3><div>${esc(s.address)}</div><div class="mut">Titik peta: ${(+s.lat).toFixed(5)}, ${(+s.lng).toFixed(5)}</div>
+   <div class="row"><a class="btn" target="_blank" rel="noopener" href="${gmapsOpen(s)}">Buka di Google Maps</a><a class="btn sec" target="_blank" rel="noopener" href="${gmapsRoute(s)}">🧭 Rute ke sini</a></div>
+   <div id="smap" class="map small"></div></div>
   <div class="row"><button id="share" class="sec">📤 Bagikan jualan hari ini</button>${s.isAdmin ? `<a href="#/dash/${s.id}"><button>Dasbor bengkel</button></a>` : ''}</div>
   <div class="split"><div>
-    <h2>Jualan</h2><div class="row"><label><input type="checkbox" id="onlyToday" checked style="width:auto"> hanya hari ini (${esc(meta.today)})</label></div>
+    <h2>Jualan</h2><div class="row"><label><input type="checkbox" id="onlyToday" checked class="auto"> hanya hari ini (${esc(meta.today)})</label></div>
     <div id="prods"></div></div>
-  <div><h2>Admin & chat</h2><div class="card" id="admins">${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)}</div>`).join('')}</div>
+  <div><h2>Admin & chat</h2><div class="card" id="admins"><p class="mut">Tidak perlu nomor HP: tekan tombol chat di bawah. Pesan terenkripsi.</p>${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)}</div>`).join('')}${s.contact ? `<p class="mut">Kontak lain dari pemilik: ${esc(s.contact)}</p>` : ''}</div>
     <div id="chatbox"></div>
     <h2>Keranjang</h2><div class="card" id="cart"></div></div></div>`;
   const renderProds = () => {
     const only = $('#onlyToday').checked;
     const list = s.products.filter((p) => !only || p.date === meta.today);
-    $('#prods').innerHTML = list.length ? list.map((p) => `<div class="card"><div class="row"><h3>${esc(p.name)}</h3><span class="badge">${esc(p.category)}</span></div>
+    $('#prods').innerHTML = list.length ? list.map((p) => `<div class="card prod">${phHtml(p)}<div class="pb"><div class="row"><h3>${esc(p.name)}</h3><span class="badge">${esc(p.category)}</span></div>
       <div><span class="price">${rp(p.price)}</span> ${payBadge(p.payment)} <span class="badge">${esc(fmtDate(p.date))}</span></div>
       <div class="mut">Stok ${p.stock}${p.note ? ' • ' + esc(p.note) : ''}</div>
-      ${p.stock > 0 && !s.isAdmin ? `<button data-add="${p.id}">+ Keranjang</button>` : '<span class="mut">habis</span>'}</div>`).join('') : '<p class="mut">Belum ada jualan.</p>';
+      ${p.stock > 0 && !s.isAdmin ? `<button data-add="${p.id}">+ Keranjang</button>` : '<span class="mut">habis</span>'}</div></div>`).join('') : '<p class="mut">Belum ada jualan.</p>';
     document.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { cart[s.id] = cart[s.id] || {}; cart[s.id][b.dataset.add] = (cart[s.id][b.dataset.add] || 0) + 1; renderCart(); });
   };
   const renderCart = () => {
@@ -167,6 +208,7 @@ async function viewShop(id) {
     });
   };
   $('#onlyToday').onchange = renderProds; renderProds(); renderCart();
+  if (hasLeaflet()) { mkMap('smap', s.lat, s.lng, 16); L.marker([s.lat, s.lng]).addTo(map).bindPopup(esc(s.name)); } else $('#smap').outerHTML = '<p class="mut">Peta tidak termuat, pakai tombol Google Maps.</p>';
   $('#share').onclick = guard(async () => {
     const t = shareText();
     if (navigator.share) { try { await navigator.share({ text: t }); return; } catch { /* batal */ } }
@@ -175,7 +217,7 @@ async function viewShop(id) {
   /* chat */
   const box = $('#chatbox');
   if (s.isAdmin) { box.innerHTML = '<p class="mut">Kelola chat dari dasbor bengkel.</p>'; return; }
-  box.innerHTML = '<button id="openchat">💬 Chat bengkel (tanpa nomor)</button>';
+  box.innerHTML = '<button id="openchat" class="big">💬 Chat bengkel sekarang</button>';
   $('#openchat').onclick = guard(async () => {
     if (!(await requireLogin())) return;
     const t = await api(`/api/shops/${s.id}/chat`, 'POST', {});
@@ -208,7 +250,7 @@ function chatUI(box, sid, tid, role, admins) {
 /* ------------------------------------------------------------ akun */
 async function viewAccount() {
   const has = !!LS.get('bk.priv');
-  app.innerHTML = `<h1>Akun (kunci kriptografi)</h1><div class="card">
+  app.innerHTML = `<h1>Akun (kunci kriptografi)</h1><div class="card"><p><b>Cara kerja:</b> tekan <b>Buat akun baru</b>, tunggu sampai selesai (bisa sampai satu menit). Tidak ada email atau password: akun Anda adalah kunci di perangkat ini. Setelah itu <b>unduh cadangan</b> supaya bisa masuk dari perangkat lain. Satu akun bisa jadi pembeli sekaligus pemilik bengkel.</p></div><div class="card">
   <p>Akun Anda adalah pasangan kunci <b>RSA-4096 (2048 × 2)</b> yang dibuat di perangkat ini. Tanpa email, tanpa nomor telepon. Kunci privat <b>tidak pernah</b> dikirim ke server — login memakai tanda tangan RSA-PSS atas nonce sekali pakai.</p>
   ${has ? `<p>ID akun (bagikan ke pemilik bengkel bila ingin dijadikan admin):</p><pre class="key">${esc(LS.get('bk.uid'))}</pre>
   <div class="row"><button id="login">Login</button><button class="sec" id="exp">⬇ Cadangkan kunci</button><button class="danger" id="del">Hapus dari perangkat</button></div>
@@ -227,8 +269,9 @@ async function viewAccount() {
 
 /* ------------------------------------------------------------ daftar bengkel baru (lokasi real-time) */
 async function viewNewShop() {
-  app.innerHTML = `<h1>Daftarkan bengkel</h1><div class="split"><div class="card">
+  app.innerHTML = `<h1>Daftarkan bengkel</h1><p class="mut">Perlu akun dulu (menu Akun). Isi nama, cari alamat di kolom pencarian, lalu geser titik di peta sampai pas di depan bengkel.</p><div class="split"><div class="card">
   <label>Nama bengkel</label><input id="n" maxlength="60"><label>Deskripsi singkat</label><input id="d" maxlength="300">
+  <label>Kontak tambahan (opsional, mis. jam buka / Instagram)</label><input id="ct" maxlength="120">
   <label>Cari alamat (real-time, OpenStreetMap)</label><div class="row"><input id="sq" placeholder="mis. Jl. Asia Afrika Bandung" class="grow"><button class="sec" id="sgo">Cari</button><button class="sec" id="sloc">📍</button></div>
   <div id="res"></div><label>Alamat lengkap</label><input id="a" maxlength="200">
   <div class="row"><div><label>Lat</label><input id="lat"></div><div><label>Lng</label><input id="lng"></div></div>
@@ -249,7 +292,7 @@ async function viewNewShop() {
   $('#sloc').onclick = guard(async () => { const p = await getPos(); if (!p) return toast('Lokasi tidak diizinkan', true); setPt(p.lat, p.lng); });
   $('#save').onclick = guard(async () => {
     if (!(await requireLogin())) return;
-    const r = await api('/api/shops', 'POST', { name: $('#n').value, description: $('#d').value, address: $('#a').value, lat: parseFloat($('#lat').value), lng: parseFloat($('#lng').value) });
+    const r = await api('/api/shops', 'POST', { name: $('#n').value, description: $('#d').value, contact: $('#ct').value, address: $('#a').value, lat: parseFloat($('#lat').value), lng: parseFloat($('#lng').value) });
     toast('Bengkel terdaftar'); location.hash = '#/dash/' + r.id;
   });
 }
@@ -282,11 +325,14 @@ async function paneProd(pane, s, redraw) {
   <div><label>Harga (Rp)</label><input id="pp" type="number" min="0"></div><div><label>Stok</label><input id="ps" type="number" min="0" value="1"></div>
   <div><label>Pembayaran</label><select id="py"><option value="both">COD & Online</option><option value="cod">COD saja</option><option value="online">Online saja</option></select></div>
   <div><label>Tanggal jual</label><input id="pd" type="date" value="${esc(meta.today)}"></div></div>
-  <label>Catatan</label><input id="pt" maxlength="200"><p><button id="padd">Tambah</button></p></div>
-  <table>${s.products.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="mut">${esc(p.category)} • ${esc(fmtDate(p.date))}</div></td><td>${rp(p.price)}</td><td>${payBadge(p.payment)}</td>
+  <label>Catatan</label><input id="pt" maxlength="200">
+  <label>Foto barang (opsional, otomatis dikecilkan; maks 20 produk berfoto)</label><input id="pf" type="file" accept="image/*"><div id="pprev"></div><p><button id="padd">Tambah</button></p></div>
+  <table>${s.products.map((p) => `<tr><td class="thumbc">${phHtml(p)}</td><td><b>${esc(p.name)}</b><div class="mut">${esc(p.category)} • ${esc(fmtDate(p.date))}</div></td><td>${rp(p.price)}</td><td>${payBadge(p.payment)}</td>
   <td><input type="number" min="0" value="${p.stock}" data-stock="${p.id}"></td><td><button class="danger" data-del="${p.id}">Hapus</button></td></tr>`).join('')}</table>`;
+  $('#pf').onchange = guard(async () => { const f = $('#pf').files[0]; $('#pprev').innerHTML = ''; if (!f) return; const d = await shrinkPhoto(f); $('#pprev').innerHTML = `<img class="ph prev" src="${d}" alt=""><span class="mut"> ${Math.round(d.length / 1024)} KB</span>`; });
   $('#padd').onclick = guard(async () => {
-    await api(`/api/shops/${s.id}/products`, 'POST', { name: $('#pn').value, category: $('#pc').value, price: parseInt($('#pp').value, 10), stock: parseInt($('#ps').value, 10), payment: $('#py').value, date: $('#pd').value, note: $('#pt').value });
+    const photo = $('#pf').files[0] ? await shrinkPhoto($('#pf').files[0]) : '';
+    await api(`/api/shops/${s.id}/products`, 'POST', { name: $('#pn').value, category: $('#pc').value, price: parseInt($('#pp').value, 10), stock: parseInt($('#ps').value, 10), payment: $('#py').value, date: $('#pd').value, note: $('#pt').value, photo });
     toast('Produk ditambahkan'); redraw();
   });
   document.querySelectorAll('[data-del]').forEach((b) => b.onclick = guard(async () => { await api(`/api/shops/${s.id}/products/${b.dataset.del}`, 'DELETE'); redraw(); }));
