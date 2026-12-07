@@ -416,7 +416,7 @@ R('POST', '/api/shops/:id/orders', ({ params, body, uid }) => {
   const db = encRead(id, 'orders', { orders: [] });
   const order = {
     id: rid(6), buyerId: uid, items, total, payment: body.payment,
-    address, note,
+    address: str(body.address ?? '', 200), note: str(body.note ?? '', 300),
     status: 'baru', created: Date.now(),
   };
   db.orders.push(order); encWrite(id, 'orders', db);
