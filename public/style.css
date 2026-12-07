@@ -129,3 +129,13 @@ button:active,a.btn:active{transform:scale(.95)}
 .leaflet-marker-pane img{animation:fade .7s ease backwards}
 .steps li{animation:up .5s ease backwards}.steps li:nth-child(2){animation-delay:.1s}.steps li:nth-child(3){animation-delay:.2s}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* notifikasi v1 */
+.dot{display:inline-block;min-width:20px;padding:1px 7px;border-radius:99px;background:#e63946;color:#fff;font-size:12px;font-weight:800;text-align:center;animation:pulse2 1.6s infinite}
+@keyframes pulse2{0%{box-shadow:0 0 0 0 rgba(230,57,70,.55)}100%{box-shadow:0 0 0 9px rgba(230,57,70,0)}}
+.howto{background:#fff8ec;border:1px dashed #f0b36a;border-radius:14px;padding:10px 12px;margin:6px 0 10px;font-size:14px;color:#5a4630}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chips button{padding:6px 10px;font-size:13px;border-radius:99px}
+a.inb{display:block;color:var(--tx)}
+a.inb.new{border-color:var(--ac);background:#fff6ee}
+.toast{cursor:pointer}

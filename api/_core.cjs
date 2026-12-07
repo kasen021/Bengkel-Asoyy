@@ -498,6 +498,21 @@ R('POST', '/api/shops/:id/chat/:tid/transfer', ({ params, body, uid }) => {
   encWrite(params.id, 'chats', db);
   return sendAdmin(params.id, target);
 }, true);
+/* --- kotak masuk: ringkasan chat & pesanan baru untuk akun ini --- */
+R('GET', '/api/notify', ({ uid }) => {
+  const out = [];
+  for (const [id, m] of shops) {
+    const adm = isAdmin(id, uid), owner = m.ownerId === uid;
+    for (const t of Object.values(encRead(id, 'chats', { threads: {} }).threads)) {
+      const last = t.msgs.at(-1); if (!last) continue;
+      const base = { shopId: id, shopName: m.name, tid: t.id, n: last.n, from: last.from, text: last.text.slice(0, 60) };
+      if (t.buyerId === uid) out.push({ k: 'bchat', ...base });
+      else if (adm && (owner || t.adminId === uid)) out.push({ k: 'achat', who: buyerAlias(id, t.buyerId), ...base });
+    }
+    if (adm) { const os = encRead(id, 'orders', { orders: [] }).orders; out.push({ k: 'aorders', shopId: id, shopName: m.name, n: os.length, fresh: os.filter((o) => o.status === 'baru').length }); }
+  }
+  return out;
+}, true);
 R('GET', '/api/shops/:id/threads', ({ params, uid }) => {
   needAdmin(params.id, uid);
   const owner = shops.get(params.id).ownerId === uid;
