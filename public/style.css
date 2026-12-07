@@ -106,3 +106,26 @@ img.ph,.ph.none{border:0;box-shadow:0 2px 8px rgba(35,42,59,.14);background:#f3e
 .toast{background:#232a3b;color:#fff;border:0}
 .foot{color:var(--mut)}
 @media(max-width:800px){.top{gap:4px;padding:8px 12px}.top nav{gap:0}.top nav a{padding:5px 9px;font-size:14px}.hero{padding:16px 14px 4px;border-radius:18px}.hero h1{font-size:24px}main{padding:12px}}
+
+/* animasi v1 */
+@keyframes up{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+@keyframes ride{from{left:-40px}to{left:100%}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(31,157,91,.55)}100%{box-shadow:0 0 0 9px rgba(31,157,91,0)}}
+@keyframes toastin{from{opacity:0;transform:translateX(-50%) translateY(16px)}to{opacity:1;transform:translateX(-50%)}}
+@keyframes drift{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.hero,.pick,.loc,.prod,.grid>.card{animation:up .55s ease backwards}
+.pick+.pick{animation-delay:.12s}
+.grid>.card:nth-child(2){animation-delay:.07s}.grid>.card:nth-child(3){animation-delay:.14s}.grid>.card:nth-child(4){animation-delay:.21s}.grid>.card:nth-child(n+5){animation-delay:.28s}
+.hero{background-size:200% 200%;animation:up .55s ease backwards,drift 12s ease-in-out infinite}
+.top{overflow:hidden}
+.top::after{content:"🏍️💨";position:absolute;bottom:-3px;left:-40px;font-size:17px;line-height:1;pointer-events:none;animation:ride 11s linear infinite}
+.b-online{animation:pulse 2s infinite}
+button:active,a.btn:active{transform:scale(.95)}
+.prod img.ph{transition:transform .25s}.prod:hover img.ph{transform:scale(1.08) rotate(-1deg)}
+.msg{animation:pop .25s ease backwards}
+.toast{animation:toastin .3s ease}
+.leaflet-marker-pane img{animation:fade .7s ease backwards}
+.steps li{animation:up .5s ease backwards}.steps li:nth-child(2){animation-delay:.1s}.steps li:nth-child(3){animation-delay:.2s}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

@@ -101,7 +101,7 @@ const phHtml = (p) => p.photo ? `<img class="ph" src="${esc(p.photo)}" alt="${es
 function mkMap(el, lat, lng, zoom) {
   if (map) { map.remove(); map = null; }
   map = L.map(el).setView([lat, lng], zoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', referrerPolicy: 'origin' }).addTo(map);
   return map;
 }
 
@@ -178,7 +178,7 @@ async function viewShop(id) {
   <div class="split"><div>
     <h2>Jualan</h2><div class="row"><label><input type="checkbox" id="onlyToday" checked class="auto"> hanya hari ini (${esc(meta.today)})</label></div>
     <div id="prods"></div></div>
-  <div><h2>Admin & chat</h2><div class="card" id="admins"><p class="mut">Tidak perlu nomor HP: tekan tombol chat di bawah. Pesan terenkripsi.</p>${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)}</div>`).join('')}${s.contact ? `<p class="mut">Kontak lain dari pemilik: ${esc(s.contact)}</p>` : ''}</div>
+  <div><h2>Admin & chat</h2><div class="card" id="admins"><p class="mut">Tidak perlu nomor HP: tekan tombol chat di bawah. Pesan terenkripsi.</p>${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)}${a.wa ? ` <a class="btn sec wa" target="_blank" rel="noopener" href="https://wa.me/${esc(a.wa)}?text=${encodeURIComponent('Halo ' + s.name + ', saya lihat di BengkelMarket. ')}">💬 WhatsApp</a>` : ''}</div>`).join('')}${s.contact ? `<p class="mut">Kontak lain dari pemilik: ${esc(s.contact)}</p>` : ''}</div>
     <div id="chatbox"></div>
     <h2>Keranjang</h2><div class="card" id="cart"></div></div></div>`;
   const renderProds = () => {
@@ -347,19 +347,30 @@ async function paneOrders(pane, id) {
   document.querySelectorAll('[data-o]').forEach((b) => b.onclick = guard(async () => { await api(`/api/shops/${id}/orders/${b.dataset.o}/status`, 'POST', { status: b.dataset.s }); toast('Status pesanan diubah'); paneOrders(pane, id); }));
 }
 async function paneChat(pane, id, s) {
+  pane.innerHTML = '<div class="split"><div id="tlist"></div><div id="cbox"></div></div>';
+  let prev = -1, chatTimer = -1;
   const draw = async () => {
     const th = await api(`/api/shops/${id}/threads`);
-    pane.innerHTML = `<div class="split"><div>${th.length ? th.map((t) => `<div class="card"><div class="row"><b>${esc(t.buyerAlias)}</b><span class="badge">${esc(t.admin?.label || '')}</span></div><div class="mut">${esc(t.last ? t.last.text.slice(0, 60) : '')}</div><button class="sec" data-t="${t.tid}">Buka</button></div>`).join('') : '<p class="mut">Belum ada chat masuk.</p>'}</div><div id="cbox"></div></div>`;
-    document.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { clearTimers(); chatUI($('#cbox'), id, b.dataset.t, 'admin', s.admins); });
+    if (prev >= 0 && th.length > prev) toast('💬 Chat baru masuk!');
+    prev = th.length;
+    $('#tlist').innerHTML = th.length ? th.map((t) => `<div class="card"><div class="row"><b>${esc(t.buyerAlias)}</b><span class="badge">${esc(t.admin?.label || '')}</span></div><div class="mut">${esc(t.last ? t.last.text.slice(0, 60) : '')}</div><button class="sec" data-t="${t.tid}">Buka</button></div>`).join('') : '<p class="mut">Belum ada chat masuk. Daftar ini diperbarui otomatis.</p>';
+    document.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => {
+      if (chatTimer >= 0) clearInterval(timers[chatTimer]);
+      chatUI($('#cbox'), id, b.dataset.t, 'admin', s.admins); chatTimer = timers.length - 1;
+    });
   };
   await draw();
+  timers.push(setInterval(() => draw().catch(() => {}), 4000));
 }
 function paneAdmins(pane, s, redraw) {
   pane.innerHTML = `<div class="card">${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)} ${s.isOwner && a.label !== 'Pemilik' ? `<button class="danger" data-rm="${esc(a.alias)}">Hapus</button>` : ''}</div>`).join('')}</div>
   ${s.isOwner ? `<div class="card"><h3>Tambah admin</h3><p class="mut">Minta calon admin membuat akun, lalu salin ID akunnya dari menu Akun. Dengan 2+ admin, pembeli bisa dialihkan antar admin tanpa melihat nomor siapa pun.</p>
-  <label>ID akun admin</label><input id="au" maxlength="32"><label>Nama tampilan</label><input id="al" maxlength="30"><p><button id="aadd">Tambah</button></p></div>` : ''}`;
+  <label>ID akun admin</label><input id="au" maxlength="32"><label>Nama tampilan</label><input id="al" maxlength="30">
+  <label>Nomor WhatsApp admin (opsional, mis. 0812xxxxxxx)</label><input id="aw" maxlength="20" inputmode="tel"><p class="mut">Jika diisi, tombol WhatsApp tampil publik di halaman bengkel (tautan wa.me gratis). Kosongkan bila ingin tetap tanpa nomor.</p><p><button id="aadd">Tambah</button></p></div>` : ''}
+  <div class="card"><h3>Nomor WhatsApp saya (opsional)</h3><input id="mw" maxlength="20" inputmode="tel" placeholder="0812xxxxxxx, kosongkan untuk menghapus"><p><button class="sec" id="mwsave">Simpan nomor</button></p></div>`;
+  $('#mwsave').onclick = guard(async () => { const r = await api(`/api/shops/${s.id}/wa`, 'POST', { wa: $('#mw').value }); toast(r.wa ? 'Nomor tersimpan: +' + r.wa : 'Nomor dihapus'); redraw(); });
   if (s.isOwner) {
-    $('#aadd').onclick = guard(async () => { await api(`/api/shops/${s.id}/admins`, 'POST', { userId: $('#au').value.trim(), label: $('#al').value }); toast('Admin ditambahkan'); redraw(); });
+    $('#aadd').onclick = guard(async () => { await api(`/api/shops/${s.id}/admins`, 'POST', { userId: $('#au').value.trim(), label: $('#al').value, wa: $('#aw').value }); toast('Admin ditambahkan'); redraw(); });
     document.querySelectorAll('[data-rm]').forEach((b) => b.onclick = guard(async () => { await api(`/api/shops/${s.id}/admins/${b.dataset.rm}`, 'DELETE'); redraw(); }));
   }
 }

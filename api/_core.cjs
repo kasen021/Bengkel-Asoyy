@@ -94,8 +94,8 @@ function rebuild() {
 }
 rebuild();
 let loadedAt = 0;
-async function load() {
-  if (!(Date.now() - loadedAt < 1500 && FILES.size)) {
+async function load(force) {
+  if (force || !(Date.now() - loadedAt < 1500 && FILES.size)) {
     const arr = await kv.hgetall();
     FILES.clear();
     for (let i = 0; i + 1 < arr.length; i += 2) FILES.set(arr[i], arr[i + 1]);
@@ -218,8 +218,15 @@ const admins = (id) => plainRead(id, 'admins', {});
 const isAdmin = (id, uid) => !!uid && (shops.get(id).ownerId === uid || !!admins(id)[uid]);
 const needAdmin = (id, uid) => { if (!isAdmin(id, uid)) throw new HttpError(403, 'Khusus admin bengkel'); };
 const needOwner = (id, uid) => { if (shopOf(id).ownerId !== uid) throw new HttpError(403, 'Khusus pemilik bengkel'); };
-const publicAdmins = (id) => Object.entries(admins(id)).map(([uid, a]) => ({ alias: adminAlias(id, uid), label: a.label, status: a.status }));
-const sendAdmin = (id, uid) => { const a = admins(id)[uid]; return a ? { alias: adminAlias(id, uid), label: a.label, status: a.status } : null; };
+function waOf(v) {
+  v = String(v ?? '').replace(/[^0-9+]/g, '').replace(/^\+/, '');
+  if (!v) return '';
+  if (v.startsWith('0')) v = '62' + v.slice(1);
+  if (!/^[1-9][0-9]{8,14}$/.test(v)) throw bad('Nomor WhatsApp tidak valid (contoh 0812xxxxxxx)');
+  return v;
+}
+const publicAdmins = (id) => Object.entries(admins(id)).map(([uid, a]) => ({ alias: adminAlias(id, uid), label: a.label, status: a.status, wa: a.wa || '' }));
+const sendAdmin = (id, uid) => { const a = admins(id)[uid]; return a ? { alias: adminAlias(id, uid), label: a.label, status: a.status, wa: a.wa || '' } : null; };
 
 /* --- auth --- */
 R('GET', '/api/challenge', () => {
@@ -348,9 +355,16 @@ R('POST', '/api/shops/:id/admins', ({ params, body, uid }) => {
   if (!users[target]) throw bad('Akun belum terdaftar (minta ia membuat akun dulu)');
   const a = admins(params.id);
   if (Object.keys(a).length >= 10) throw bad('Maksimal 10 admin');
-  a[target] = { label: str(body.label, 30, 2), status: 'offline', added: Date.now() };
+  a[target] = { label: str(body.label, 30, 2), status: 'offline', added: Date.now(), wa: waOf(body.wa) };
   plainWrite(params.id, 'admins', a);
   return { alias: adminAlias(params.id, target) };
+}, true);
+R('POST', '/api/shops/:id/wa', ({ params, body, uid }) => {
+  needAdmin(params.id, uid);
+  const a = admins(params.id);
+  if (!a[uid]) a[uid] = { label: 'Pemilik', status: 'online', added: Date.now() };
+  a[uid].wa = waOf(body.wa); plainWrite(params.id, 'admins', a);
+  return { wa: a[uid].wa };
 }, true);
 R('DELETE', '/api/shops/:id/admins/:alias', ({ params, uid }) => {
   needOwner(params.id, uid);
@@ -501,7 +515,7 @@ function secHeaders(res) {
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
@@ -557,7 +571,7 @@ async function handle(req, res) {
     const body = req.method === 'POST' ? await readBody(req) : {};
     const tok = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '');
     const run = async () => {
-      if (KV) await load();
+      if (KV) await load(req.method !== 'GET');
       const uid = tok ? sessionUid(tok[1]) : null;
       if (route.auth) {
         if (!uid) throw new HttpError(401, 'Silakan login dengan kunci Anda');
