@@ -95,7 +95,7 @@ function rebuild() {
 rebuild();
 let loadedAt = 0;
 async function load(force) {
-  if (force || !(Date.now() - loadedAt < 1500 && FILES.size)) {
+  if (force || !(Date.now() - loadedAt < 3000 && FILES.size)) {
     const arr = await kv.hgetall();
     FILES.clear();
     for (let i = 0; i + 1 < arr.length; i += 2) FILES.set(arr[i], arr[i + 1]);
@@ -605,7 +605,7 @@ async function handle(req, res) {
       return send(res, e.status, { error: e.message });
     }
     console.error('[ERR]', e);
-    if (!res.headersSent) send(res, 500, { error: 'Kesalahan server' });
+    if (!res.headersSent) send(res, 500, { error: 'Kesalahan server', detail: String((e && e.message) || e).slice(0, 160) });
   }
 }
 const server = http.createServer(handle);

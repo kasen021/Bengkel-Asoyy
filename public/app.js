@@ -20,7 +20,7 @@ async function api(path, method = 'GET', body, retried) {
   const r = await fetch(path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !retried && token && LS.get('bk.priv') && !path.startsWith('/api/auth/')) { await login(); return api(path, method, body, true); }
-  if (!r.ok) throw new Error(j.error || 'Kesalahan ' + r.status);
+  if (!r.ok) throw new Error((j.error || 'Kesalahan ' + r.status) + (j.detail ? ' — ' + j.detail : ''));
   return j;
 }
 const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
@@ -294,7 +294,7 @@ function chatUI(box, sid, tid, role, admins) {
   box.querySelectorAll('[data-q]').forEach((b) => b.onclick = () => { $('#txt', box).value = b.dataset.q; $('#txt', box).focus(); });
   $('#send', box).onclick = send; $('#txt', box).onkeydown = (e) => e.key === 'Enter' && send();
   $('#xgo', box).onclick = guard(async () => { const v = $('#xfer', box).value; if (!v) return; const a = await api(`/api/shops/${sid}/chat/${tid}/transfer`, 'POST', { alias: v }); toast('Dialihkan ke ' + a.label); await poll(); });
-  poll().catch((e) => toast(e.message, true)); timers.push(setInterval(() => poll().catch(() => {}), 3000));
+  poll().catch((e) => toast(e.message, true)); timers.push(setInterval(() => poll().catch(() => {}), 5000));
 }
 
 /* ------------------------------------------------------------ akun */
@@ -416,7 +416,7 @@ async function paneChat(pane, id, s, tid0) {
   };
   await draw();
   if (tid0) openT(tid0);
-  timers.push(setInterval(() => draw().catch(() => {}), 4000));
+  timers.push(setInterval(() => draw().catch(() => {}), 8000));
 }
 function paneAdmins(pane, s, redraw) {
   pane.innerHTML = `<div class="card">${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)} ${s.isOwner && a.label !== 'Pemilik' ? `<button class="danger" data-rm="${esc(a.alias)}">Hapus</button>` : ''}</div>`).join('')}</div>
@@ -444,7 +444,7 @@ async function viewInbox() {
   };
   app.innerHTML = '<h1>🔔 Kotak masuk</h1><p class="mut">Semua chat dan pesanan masuk di sini, diperbarui otomatis.</p><div id="inbox"></div>';
   await pollNotify(); draw();
-  timers.push(setInterval(async () => { await pollNotify(); draw(); }, 5000));
+  timers.push(setInterval(async () => { await pollNotify(); draw(); }, 10000));
 }
 
 /* ------------------------------------------------------------ pesanan saya */
@@ -460,7 +460,7 @@ async function viewMyOrders() {
   try { meta = await api('/api/meta'); } catch {}
   try { await login(); } catch {}
   updateNav(); route();
-  setInterval(pollNotify, 7000);
+  setInterval(pollNotify, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pollNotify(); });
   $('#toast').onclick = () => { location.hash = '#/inbox'; };
 })();
