@@ -258,6 +258,15 @@ R('GET', '/api/me', ({ uid }) => ({
 }), true);
 
 /* --- bengkel --- */
+/* --- cek kesehatan sistem (tanpa rahasia): buka /api/health --- */
+R('GET', '/api/health', async () => {
+  const out = { mode: KV ? 'kv(Upstash)' : 'disk', waktu: new Date().toISOString(), tanggal_wib: todayWIB(), file_data: FILES.size, bengkel: shops.size, akun: Object.keys(users).length, enkripsi: {} };
+  if (KV) { try { await kv.claim('health' + Date.now(), 5); out.upstash = 'OK (baca+tulis)'; } catch (e) { out.upstash = 'GAGAL: ' + String((e && e.message) || e).slice(0, 200); } }
+  for (const [id] of shops) for (const f of ['orders', 'chats']) {
+    try { encRead(id, f, null); out.enkripsi[id + '/' + f] = 'ok'; } catch (e) { out.enkripsi[id + '/' + f] = 'RUSAK: ' + String((e && e.message) || e).slice(0, 80); }
+  }
+  return out;
+});
 R('GET', '/api/meta', () => ({ categories: CATEGORIES, today: todayWIB() }));
 R('GET', '/api/shops', ({ url }) => {
   const q = (url.searchParams.get('q') || '').toLowerCase().slice(0, 60);
