@@ -419,13 +419,20 @@ R('POST', '/api/shops/:id/orders', ({ params, body, uid }) => {
     address: str(body.address ?? '', 200), note: str(body.note ?? '', 300),
     status: 'baru', created: Date.now(),
   };
+  const cdb = encRead(id, 'chats', { threads: {} });
+  let th = Object.values(cdb.threads).find((x) => x.buyerId === uid);
+  if (!th) { th = { id: rid(6), buyerId: uid, adminId: pickAdmin(id), msgs: [], created: Date.now() }; cdb.threads[th.id] = th; }
+  th.msgs.push({ n: (th.msgs.at(-1)?.n || 0) + 1, from: 'system', t: Date.now(), text: ('🛒 Pesanan #' + order.id + ': ' + items.map((i) => i.name + ' ×' + i.qty).join(', ') + ' — Rp ' + total + ' (' + order.payment.toUpperCase() + ')' + (order.address ? '. Alamat/titik temu: ' + order.address : '') + (order.note ? '. Catatan: ' + order.note : '')).slice(0, 900) });
+  encWrite(id, 'chats', cdb);
+  order.tid = th.id;
   db.orders.push(order); encWrite(id, 'orders', db);
-  return { id: order.id, total, status: order.status };
+  return { id: order.id, total, status: order.status, tid: th.id };
 }, true);
 R('GET', '/api/shops/:id/orders', ({ params, uid }) => {
   needAdmin(params.id, uid);
+  const byBuyer = {}; for (const t of Object.values(encRead(params.id, 'chats', { threads: {} }).threads)) byBuyer[t.buyerId] = t.id;
   return encRead(params.id, 'orders', { orders: [] }).orders.slice().reverse()
-    .map((o) => ({ ...o, buyerId: undefined, buyerAlias: buyerAlias(params.id, o.buyerId) }));
+    .map((o) => ({ ...o, tid: o.tid || byBuyer[o.buyerId] || '', buyerId: undefined, buyerAlias: buyerAlias(params.id, o.buyerId) }));
 }, true);
 R('POST', '/api/shops/:id/orders/:oid/status', ({ params, body, uid }) => {
   needAdmin(params.id, uid);
@@ -445,7 +452,7 @@ R('GET', '/api/my/orders', ({ uid }) => {
   const out = [];
   for (const [id, m] of shops) {
     for (const o of encRead(id, 'orders', { orders: [] }).orders) {
-      if (o.buyerId === uid) out.push({ ...o, buyerId: undefined, shopId: id, shopName: m.name });
+      if (o.buyerId === uid) out.push({ ...o, tid: o.tid || '', buyerId: undefined, shopId: id, shopName: m.name });
     }
   }
   return out.sort((a, b) => b.created - a.created);

@@ -251,7 +251,7 @@ async function viewShop(id, auto) {
       if (!(await requireLogin())) return;
       if (!$('#pay').value) return toast('Barang di keranjang tidak punya metode bayar yang sama', true);
       const r = await api(`/api/shops/${s.id}/orders`, 'POST', { items: items.map((x) => ({ productId: x.p.id, qty: x.q })), payment: $('#pay').value, address: $('#addr').value, note: $('#note').value });
-      cart[s.id] = {}; toast('Pesanan terkirim! Total ' + rp(r.total)); location.hash = '#/orders';
+      cart[s.id] = {}; toast('Pesanan terkirim! Total ' + rp(r.total)); window.justOrdered = true; location.hash = '#/orders';
     });
   };
   $('#onlyToday').onchange = renderProds; renderProds(); renderCart();
@@ -277,7 +277,7 @@ async function viewShop(id, auto) {
 function chatUI(box, sid, tid, role, admins) {
   box.innerHTML = `<div class="card"><div class="row"><b id="peer"></b><span id="peerst"></span></div><div class="chat" id="msgs"></div>${role === 'buyer' ? '<div class="chips"><button class="sec" data-q="Apakah barangnya masih ada?">Masih ada?</button><button class="sec" data-q="Saya mau pesan ">Saya mau pesan…</button><button class="sec" data-q="Bisa COD? Berapa ongkirnya?">Bisa COD?</button></div>' : ''}
     <div class="row"><input id="txt" maxlength="1000" placeholder="Tulis pesan…" class="grow"><button id="send">Kirim</button></div>
-    <div class="row"><select id="xfer"><option value="">Alihkan ke admin lain…</option>${admins.map((a) => `<option value="${esc(a.alias)}">${esc(a.label)} (${esc(a.status)})</option>`).join('')}</select><button class="sec" id="xgo">Alihkan</button></div>
+    <div class="row${admins.length > 1 ? '' : ' hidden'}"><select id="xfer"><option value="">Alihkan ke admin lain…</option>${admins.map((a) => `<option value="${esc(a.alias)}">${esc(a.label)} (${esc(a.status)})</option>`).join('')}</select><button class="sec" id="xgo">Alihkan</button></div>
     <p class="mut">Tersimpan terenkripsi ARIA-256-GCM. Identitas Anda hanya tampil sebagai alias.</p></div>`;
   let last = 0; const msgs = $('#msgs', box);
   const poll = async () => {
@@ -391,13 +391,29 @@ async function paneProd(pane, s, redraw) {
   document.querySelectorAll('[data-del]').forEach((b) => b.onclick = guard(async () => { await api(`/api/shops/${s.id}/products/${b.dataset.del}`, 'DELETE'); redraw(); }));
   document.querySelectorAll('[data-stock]').forEach((i) => i.onchange = guard(async () => { await api(`/api/shops/${s.id}/products/${i.dataset.stock}`, 'POST', { stock: parseInt(i.value, 10) }); toast('Stok diperbarui'); }));
 }
+let inlineTimer = -1;
+async function toggleChat(btn, shopId, role, admins) {
+  const box = document.getElementById('oc-' + btn.dataset.oc);
+  const wasOpen = box.dataset.open;
+  document.querySelectorAll('[data-open]').forEach((b) => { b.innerHTML = ''; delete b.dataset.open; });
+  if (inlineTimer >= 0) { clearInterval(timers[inlineTimer]); inlineTimer = -1; }
+  if (wasOpen) return;
+  let tid = btn.dataset.tid;
+  if (!tid && role === 'buyer') tid = (await api(`/api/shops/${shopId}/chat`, 'POST', {})).tid;
+  if (!tid) { toast('Belum ada percakapan untuk pesanan ini', true); return; }
+  box.dataset.open = '1'; chatUI(box, shopId, tid, role, admins); inlineTimer = timers.length - 1;
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
 async function paneOrders(pane, id) {
   const list = await api(`/api/shops/${id}/orders`);
+  const shopInfo = await api('/api/shops/' + id);
   markSeen('o' + id, list.length); renderNav();
   pane.innerHTML = list.length ? list.map((o) => `<div class="card"><div class="row"><b>#${esc(o.id)}</b><span class="badge">${esc(o.buyerAlias)}</span>${payBadge(o.payment)}<span class="badge">${esc(o.status)}</span><span class="mut">${esc(fmtTime(o.created))}</span></div>
     <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div>
     ${o.address ? `<div class="mut">📍 ${esc(o.address)}</div>` : ''}${o.note ? `<div class="mut">📝 ${esc(o.note)}</div>` : ''}
-    <div class="row">${['diproses', 'dikirim', 'selesai', 'ditolak'].map((st) => `<button class="${st === 'ditolak' ? 'danger' : 'sec'}" data-o="${o.id}" data-s="${st}">${st}</button>`).join('')}</div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>';
+    <div class="row">${['diproses', 'dikirim', 'selesai', 'ditolak'].map((st) => `<button class="${st === 'ditolak' ? 'danger' : 'sec'}" data-o="${o.id}" data-s="${st}">${st}</button>`).join('')}</div>
+    <div class="row"><button data-oc="${o.id}" data-tid="${esc(o.tid)}">💬 Chat dengan ${esc(o.buyerAlias)} tentang pesanan ini</button></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>';
+  document.querySelectorAll('[data-oc]').forEach((b) => b.onclick = guard(() => toggleChat(b, id, 'admin', shopInfo.admins)));
   document.querySelectorAll('[data-o]').forEach((b) => b.onclick = guard(async () => { await api(`/api/shops/${id}/orders/${b.dataset.o}/status`, 'POST', { status: b.dataset.s }); toast('Status pesanan diubah'); paneOrders(pane, id); }));
 }
 async function paneChat(pane, id, s, tid0) {
@@ -452,7 +468,9 @@ async function viewMyOrders() {
   if (!(await requireLogin())) return;
   const list = await api('/api/my/orders');
   app.innerHTML = '<h1>Pesanan saya</h1>' + (list.length ? list.map((o) => `<div class="card"><div class="row"><b>${esc(o.shopName)}</b><span class="badge">${esc(o.status)}</span>${payBadge(o.payment)}<span class="mut">${esc(fmtTime(o.created))}</span></div>
-    <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div><a href="#/shop/${esc(o.shopId)}">Buka bengkel / chat</a></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>');
+    <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div><div class="row"><button data-oc="${o.id}" data-tid="${esc(o.tid)}" data-shop="${esc(o.shopId)}">💬 Chat bengkel tentang pesanan ini</button><a class="btn sec" href="#/shop/${esc(o.shopId)}">Lihat bengkel</a></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>');
+  document.querySelectorAll('[data-oc]').forEach((b) => b.onclick = guard(() => toggleChat(b, b.dataset.shop, 'buyer', [])));
+  if (window.justOrdered && list.length) { window.justOrdered = false; document.querySelector('[data-oc]').click(); }
 }
 
 /* ------------------------------------------------------------ start */
