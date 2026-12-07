@@ -19,7 +19,7 @@ function toast(msg, err) {
 async function api(path, method = 'GET', body, retried) {
   const r = await fetch(path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && !retried && token && LS.get('bk.priv')) { await login(); return api(path, method, body, true); }
+  if (r.status === 401 && !retried && token && LS.get('bk.priv') && !path.startsWith('/api/auth/')) { await login(); return api(path, method, body, true); }
   if (!r.ok) throw new Error(j.error || 'Kesalahan ' + r.status);
   return j;
 }
@@ -52,9 +52,19 @@ async function createAccount(setMsg) {
 }
 async function login() {
   if (!LS.get('bk.priv') || !LS.get('bk.uid')) return false;
-  const ch = await api('/api/challenge');
-  const r = await api('/api/auth/login', 'POST', { userId: LS.get('bk.uid'), cid: ch.cid, sig: await signNonce(ch.nonce) });
-  token = r.token; me = r.userId; return true;
+  token = null;
+  try {
+    const ch = await api('/api/challenge');
+    const r = await api('/api/auth/login', 'POST', { userId: LS.get('bk.uid'), cid: ch.cid, sig: await signNonce(ch.nonce) });
+    token = r.token; me = r.userId; return true;
+  } catch (e) {
+    if (e.message !== 'Login gagal') throw e;
+    // akun hilang dari server (data pernah tertimpa): daftarkan ulang kunci yang sama, ID akun tetap
+    toast('Memulihkan akun…');
+    const ch = await api('/api/challenge'); const counter = await solvePow(ch.nonce, ch.bits);
+    const r = await api('/api/auth/register', 'POST', { publicKey: LS.get('bk.pub'), cid: ch.cid, counter, sig: await signNonce(ch.nonce) });
+    token = r.token; me = r.userId; LS.set('bk.uid', r.userId); toast('Akun dipulihkan ✔'); return true;
+  }
 }
 async function requireLogin() {
   if (token) return true;
