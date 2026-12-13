@@ -135,7 +135,7 @@ const num = (v, min, max, int = false) => {
 const todayWIB = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 const rid = (n = 6) => crypto.randomBytes(n).toString('hex');
 const CATEGORIES = ['Knalpot', 'Velg & Ban', 'Lampu', 'Suspensi', 'Mesin & Performa', 'Kelistrikan', 'Body & Aksesoris', 'Oli & Cairan', 'Rem', 'Lainnya'];
-const ORDER_STATUS = ['baru', 'diproses', 'dikirim', 'selesai', 'ditolak'];
+const ORDER_STATUS = ['baru', 'diproses', 'dikirim', 'selesai', 'ditolak', 'dibatalkan'];
 const ADMIN_STATUS = ['online', 'busy', 'offline'];
 
 function haversine(a, b, c, d) {
@@ -394,8 +394,25 @@ R('POST', '/api/shops/:id/status', ({ params, body, uid }) => {
 }, true);
 
 /* --- pesanan (terenkripsi ARIA-256-GCM) --- */
+const MAPLINK = (p) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+const pointOf = (p) => {
+  if (!p || typeof p !== 'object') throw bad('Titik lokasi tidak valid');
+  return { lat: +num(p.lat, -90, 90).toFixed(6), lng: +num(p.lng, -180, 180).toFixed(6), label: p.label == null ? '' : str(String(p.label), 100) };
+};
+const sysMsg = (th, text, extra = {}) => th.msgs.push({ n: (th.msgs.at(-1)?.n || 0) + 1, from: 'system', t: Date.now(), text: String(text).slice(0, 900), ...extra });
+function noteChat(id, o, text) { // catatan sistem ke chat pesanan agar pesanan & chat menyatu
+  const cdb = encRead(id, 'chats', { threads: {} });
+  const th = (o.tid && cdb.threads[o.tid]) || Object.values(cdb.threads).find((x) => x.buyerId === o.buyerId);
+  if (!th) return;
+  sysMsg(th, text); encWrite(id, 'chats', cdb);
+}
+function restock(id, o) {
+  const prods = plainRead(id, 'products', []);
+  for (const it of o.items) { const p = prods.find((x) => x.id === it.productId); if (p) p.stock += it.qty; }
+  plainWrite(id, 'products', prods);
+}
 R('POST', '/api/shops/:id/orders', ({ params, body, uid }) => {
-  const id = params.id; shopOf(id);
+  const id = params.id, sm = shopOf(id);
   if (isAdmin(id, uid)) throw bad('Admin tidak bisa memesan di bengkelnya sendiri');
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > 20) throw bad('Item pesanan tidak valid');
   if (!['cod', 'online'].includes(body.payment)) throw bad('Pilih pembayaran cod / online');
@@ -408,25 +425,43 @@ R('POST', '/api/shops/:id/orders', ({ params, body, uid }) => {
     if (p.stock < qty) throw bad(`Stok "${p.name}" tidak cukup`);
     if (p.payment !== 'both' && p.payment !== body.payment) throw bad(`"${p.name}" tidak tersedia untuk pembayaran ${body.payment.toUpperCase()}`);
     items.push({ productId: p.id, name: p.name, price: p.price, qty });
-  const address = str(body.address ?? '', 200), note = str(body.note ?? '', 300);
     total += p.price * qty;
+  }
+  const note = str(body.note ?? '', 300);
+  let mode, meet = null, dest = null, address = '';
+  if (body.payment === 'cod') {
+    mode = 'cod';
+    const k = body.meet && body.meet.kind;
+    if (k === 'shop') meet = { kind: 'shop', lat: sm.lat, lng: sm.lng, label: 'Di bengkel: ' + sm.name };
+    else if (k === 'mid' || k === 'other') {
+      const p = pointOf(body.meet);
+      if (k === 'other' && p.label.length < 3) throw bad('Tulis nama / patokan tempat COD (mis. depan Indomaret Jl. Merdeka)');
+      meet = { kind: k, lat: p.lat, lng: p.lng, label: p.label || 'Titik tengah' };
+    } else throw bad('Pilih titik COD: di bengkel, titik tengah, atau tempat lain');
+    address = meet.label;
+  } else if (body.delivery === 'ambil') {
+    mode = 'ambil'; meet = { kind: 'shop', lat: sm.lat, lng: sm.lng, label: 'Ambil di bengkel: ' + sm.name };
+  } else {
+    mode = 'antar';
+    if (typeof body.address !== 'string' || body.address.trim().length < 8) throw bad('Bayar online: alamat pengiriman wajib diisi (minimal 8 huruf: jalan, nomor, kelurahan)');
+    address = str(body.address, 200, 8);
+    if (body.dest) dest = pointOf(body.dest);
   }
   for (const it of items) prods.find((x) => x.id === it.productId).stock -= it.qty;
   plainWrite(id, 'products', prods);
   const db = encRead(id, 'orders', { orders: [] });
-  const order = {
-    id: rid(6), buyerId: uid, items, total, payment: body.payment,
-    address: str(body.address ?? '', 200), note: str(body.note ?? '', 300),
-    status: 'baru', created: Date.now(),
-  };
+  const order = { id: rid(6), buyerId: uid, items, total, payment: body.payment, mode, meet, dest, address, note, status: 'baru', created: Date.now() };
   const cdb = encRead(id, 'chats', { threads: {} });
   let th = Object.values(cdb.threads).find((x) => x.buyerId === uid);
   if (!th) { th = { id: rid(6), buyerId: uid, adminId: pickAdmin(id), msgs: [], created: Date.now() }; cdb.threads[th.id] = th; }
-  th.msgs.push({ n: (th.msgs.at(-1)?.n || 0) + 1, from: 'system', t: Date.now(), text: ('🛒 Pesanan #' + order.id + ': ' + items.map((i) => i.name + ' ×' + i.qty).join(', ') + ' — Rp ' + total + ' (' + order.payment.toUpperCase() + ')' + (order.address ? '. Alamat/titik temu: ' + order.address : '') + (order.note ? '. Catatan: ' + order.note : '')).slice(0, 900) });
+  const how = mode === 'cod' ? ' — COD, titik temu: ' + meet.label : mode === 'antar' ? ' — ONLINE, diantar bengkel ke: ' + address : ' — ONLINE, diambil sendiri di bengkel';
+  sysMsg(th, '🛒 Pesanan #' + order.id + ': ' + items.map((i) => i.name + ' ×' + i.qty).join(', ') + ' — Rp ' + total + how + (note ? '. Catatan: ' + note : ''));
+  const pin = mode === 'cod' && meet.kind !== 'shop' ? meet : mode === 'antar' ? dest : null;
+  if (pin) th.msgs.push({ n: th.msgs.at(-1).n + 1, from: 'buyer', t: Date.now(), kind: 'loc', lat: pin.lat, lng: pin.lng, label: mode === 'cod' ? pin.label : 'Titik antar' + (address ? ': ' + address.slice(0, 60) : ''), text: '📍 Lokasi dibagikan' });
   encWrite(id, 'chats', cdb);
   order.tid = th.id;
   db.orders.push(order); encWrite(id, 'orders', db);
-  return { id: order.id, total, status: order.status, tid: th.id };
+  return { id: order.id, total, status: order.status, tid: th.id, mode };
 }, true);
 R('GET', '/api/shops/:id/orders', ({ params, uid }) => {
   needAdmin(params.id, uid);
@@ -436,16 +471,44 @@ R('GET', '/api/shops/:id/orders', ({ params, uid }) => {
 }, true);
 R('POST', '/api/shops/:id/orders/:oid/status', ({ params, body, uid }) => {
   needAdmin(params.id, uid);
-  if (!ORDER_STATUS.includes(body.status)) throw bad('Status pesanan tidak valid');
+  if (body.status === 'selesai') throw bad('Status "selesai" hanya bisa dikonfirmasi pembeli setelah barang benar-benar diterima');
+  if (!['diproses', 'dikirim', 'ditolak'].includes(body.status)) throw bad('Status pesanan tidak valid');
   const db = encRead(params.id, 'orders', { orders: [] });
   const o = db.orders.find((x) => x.id === params.oid);
   if (!o) throw new HttpError(404, 'Pesanan tidak ditemukan');
-  if (body.status === 'ditolak' && o.status !== 'ditolak') { // kembalikan stok
-    const prods = plainRead(params.id, 'products', []);
-    for (const it of o.items) { const p = prods.find((x) => x.id === it.productId); if (p) p.stock += it.qty; }
-    plainWrite(params.id, 'products', prods);
-  }
+  if (['selesai', 'ditolak', 'dibatalkan'].includes(o.status)) throw bad('Pesanan sudah ' + o.status + ', status tidak bisa diubah lagi');
+  if (body.status === 'dikirim' && o.status === 'baru') throw bad('Terima / proses pesanan dulu sebelum menandai dikirim');
+  if (body.status === o.status) return { ok: true };
+  if (body.status === 'ditolak') restock(params.id, o);
   o.status = body.status; encWrite(params.id, 'orders', db);
+  const t = { diproses: '✅ Bengkel menerima pesanan #' + o.id + ' dan sedang memprosesnya.', ditolak: '❌ Bengkel menolak pesanan #' + o.id + '. Stok dikembalikan.',
+    dikirim: o.mode === 'antar' ? '🚚 Pesanan #' + o.id + ' sedang diantar bengkel ke alamat pembeli. Pembeli: tekan "Sudah diterima" setelah barang sampai.'
+      : o.mode === 'ambil' ? '🏪 Pesanan #' + o.id + ' siap diambil di bengkel. Pembeli: tekan "Sudah diterima" setelah barang di tangan.'
+      : '🤝 Bengkel siap bertemu di titik COD untuk pesanan #' + o.id + '. Pembeli: tekan "Sudah diterima" setelah barang diterima dan dibayar.' }[body.status];
+  noteChat(params.id, o, t);
+  return { ok: true };
+}, true);
+function buyerOrder(params, uid) {
+  shopOf(params.id);
+  const db = encRead(params.id, 'orders', { orders: [] });
+  const o = db.orders.find((x) => x.id === params.oid);
+  if (!o || o.buyerId !== uid) throw new HttpError(404, 'Pesanan tidak ditemukan');
+  return { db, o };
+}
+R('POST', '/api/shops/:id/orders/:oid/confirm', ({ params, uid }) => {
+  const { db, o } = buyerOrder(params, uid);
+  if (o.status === 'selesai') return { ok: true };
+  if (o.status !== 'dikirim') throw bad('Belum bisa dikonfirmasi: bengkel belum menandai barang dikirim / siap diserahkan');
+  o.status = 'selesai'; o.doneAt = Date.now(); encWrite(params.id, 'orders', db);
+  noteChat(params.id, { ...o, buyerId: uid }, '🎉 Pembeli mengonfirmasi barang sudah diterima. Pesanan #' + o.id + ' selesai.');
+  return { ok: true };
+}, true);
+R('POST', '/api/shops/:id/orders/:oid/cancel', ({ params, uid }) => {
+  const { db, o } = buyerOrder(params, uid);
+  if (o.status !== 'baru') throw bad('Pesanan sudah ' + o.status + ' — hubungi bengkel lewat chat bila ingin membatalkan');
+  restock(params.id, o);
+  o.status = 'dibatalkan'; encWrite(params.id, 'orders', db);
+  noteChat(params.id, { ...o, buyerId: uid }, '🚫 Pembeli membatalkan pesanan #' + o.id + '.');
   return { ok: true };
 }, true);
 R('GET', '/api/my/orders', ({ uid }) => {
@@ -497,12 +560,32 @@ R('GET', '/api/shops/:id/chat/:tid', ({ params, url, uid }) => {
     messages: t.msgs.filter((m) => m.n > after),
   };
 }, true);
+const VN_RE = /^data:audio\/(webm|ogg|mp4|mpeg|aac|x-m4a)(;codecs=[A-Za-z0-9.,]+)?;base64,[A-Za-z0-9+/=]+$/;
+function pruneVN(db) { // batasi VN: 4 terakhir per percakapan, total ~450 KB per bengkel
+  const all = [];
+  for (const th of Object.values(db.threads)) {
+    const v = th.msgs.filter((x) => x.audio);
+    v.slice(0, -4).forEach((x) => { delete x.audio; x.expired = true; });
+    all.push(...th.msgs.filter((x) => x.audio));
+  }
+  let tot = all.reduce((s, x) => s + x.audio.length, 0);
+  all.sort((a, b) => a.t - b.t);
+  for (const x of all) { if (tot <= 450000) break; tot -= x.audio.length; delete x.audio; x.expired = true; }
+}
 R('POST', '/api/shops/:id/chat/:tid/messages', ({ params, body, uid }) => {
   const { db, t, role } = loadThread(params.id, params.tid, uid);
   if (t.msgs.length >= 1000) throw bad('Percakapan penuh');
-  const m = { n: (t.msgs.at(-1)?.n || 0) + 1, from: role, text: str(body.text, 1000, 1), t: Date.now() };
-  t.msgs.push(m); encWrite(params.id, 'chats', db);
-  return m;
+  const m = { n: (t.msgs.at(-1)?.n || 0) + 1, from: role, t: Date.now() };
+  if (body.kind === 'loc') {
+    const p = pointOf(body); m.kind = 'loc'; m.lat = p.lat; m.lng = p.lng; m.label = p.label;
+    m.text = '📍 Lokasi dibagikan' + (p.label ? ': ' + p.label : '');
+  } else if (body.kind === 'vn') {
+    const a = body.audio;
+    if (typeof a !== 'string' || a.length > 56000 || !VN_RE.test(a)) throw bad('Pesan suara tidak valid atau terlalu panjang (maks 14 detik)');
+    m.kind = 'vn'; m.audio = a; m.dur = Math.round(num(body.dur, 1, 30)); m.text = '🎤 Pesan suara (' + m.dur + ' dtk)';
+  } else m.text = str(body.text, 1000, 1);
+  t.msgs.push(m); pruneVN(db); encWrite(params.id, 'chats', db);
+  return { ...m, audio: undefined };
 }, true);
 R('POST', '/api/shops/:id/chat/:tid/transfer', ({ params, body, uid }) => {
   const { db, t } = loadThread(params.id, params.tid, uid);
@@ -543,11 +626,11 @@ R('GET', '/api/shops/:id/threads', ({ params, uid }) => {
 /* ------------------------------------------------------------------ HTTP server */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 function secHeaders(res) {
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://nominatim.openstreetmap.org; media-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(self)');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 }
@@ -568,7 +651,7 @@ function readBody(req) {
     req.on('data', (c) => {
       n += c.length;
       if (over) return; // buang sisa data (dibatasi requestTimeout), jangan simpan
-      if (n > (/\/products/.test(req.url || '') ? 65536 : 32768)) { over = true; chunks.length = 0; reject(new HttpError(413, 'Body terlalu besar')); return; }
+      if (n > (/\/products/.test(req.url || '') ? 65536 : /\/messages/.test(req.url || '') ? 98304 : 32768)) { over = true; chunks.length = 0; reject(new HttpError(413, 'Body terlalu besar')); return; }
       chunks.push(c);
     });
     req.on('end', () => {

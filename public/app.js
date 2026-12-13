@@ -235,23 +235,99 @@ async function viewShop(id, auto) {
       <div><span class="price">${rp(p.price)}</span> ${payBadge(p.payment)} <span class="badge">${esc(fmtDate(p.date))}</span></div>
       <div class="mut">Stok ${p.stock}${p.note ? ' • ' + esc(p.note) : ''}</div>
       ${p.stock > 0 && !s.isAdmin ? `<button data-add="${p.id}">+ Keranjang</button>` : '<span class="mut">habis</span>'}</div></div>`).join('') : (s.products.length ? `<p class="mut">Tidak ada jualan hari ini. Ada ${s.products.length} jualan di hari lain: hilangkan centang "hanya hari ini".</p>` : '<p class="mut">Bengkel ini belum memasang jualan. Anda tetap bisa bertanya lewat 💬 Chat.</p>');
-    document.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { cart[s.id] = cart[s.id] || {}; cart[s.id][b.dataset.add] = (cart[s.id][b.dataset.add] || 0) + 1; renderCart(); toast('✅ Masuk keranjang. Isi alamat lalu tekan Kirim pesanan'); $('#cart').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    document.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { cart[s.id] = cart[s.id] || {}; cart[s.id][b.dataset.add] = (cart[s.id][b.dataset.add] || 0) + 1; renderCart(); toast('✅ Masuk keranjang. Pilih pembayaran dan titik temu / alamat, lalu tekan Kirim pesanan'); $('#cart').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+  };
+  const ord = { meet: 'shop', pt: null, me: null, delivery: 'antar', addr: '', dest: null, label: '', map: null };
+  const drawPick = (mt) => { // peta kecil untuk memilih titik COD
+    if (ord.map) { ord.map.remove(); ord.map = null; }
+    const info = () => {
+      if (!ord.pt) { $('#mtinfo').innerHTML = '<span class="mut">Belum ada titik. Tekan tombol di atas atau ketuk peta.</span>'; return; }
+      const dS = km(ord.pt, s), dM = ord.me ? km(ord.pt, ord.me) : null;
+      $('#mtinfo').innerHTML = `📍 <b>${ord.pt.lat.toFixed(5)}, ${ord.pt.lng.toFixed(5)}</b> · <a target="_blank" rel="noopener" href="${gmapsOpen(ord.pt)}">buka di Google Maps</a><br><span class="mut">Dari bengkel ±${dS.toFixed(1)} km${dM != null ? ' · dari Anda ±' + dM.toFixed(1) + ' km' : ''}${mt === 'mid' && dM != null ? ' (sama-sama dekat)' : ''}</span>`;
+    };
+    const setPt = (lat, lng) => { ord.pt = { lat, lng }; info(); };
+    const useGps = guard(async () => {
+      $('#gps').disabled = true; try { ord.me = await getPos(); } finally { $('#gps').disabled = false; }
+      if (mt === 'mid') setPt((ord.me.lat + s.lat) / 2, (ord.me.lng + s.lng) / 2); else setPt(ord.me.lat, ord.me.lng);
+      if (ord.map) { ord.map.setView([ord.pt.lat, ord.pt.lng], 15); ord.mk.setLatLng([ord.pt.lat, ord.pt.lng]); }
+    });
+    $('#gps').onclick = useGps;
+    if (hasLeaflet()) {
+      const c = ord.pt || { lat: s.lat, lng: s.lng };
+      ord.map = L.map('pickmap').setView([c.lat, c.lng], 15);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', referrerPolicy: 'origin' }).addTo(ord.map);
+      L.marker([s.lat, s.lng], { opacity: 0.6 }).addTo(ord.map).bindPopup('Bengkel ' + esc(s.name));
+      ord.mk = L.marker([c.lat, c.lng], { draggable: true }).addTo(ord.map);
+      ord.mk.on('dragend', () => { const p = ord.mk.getLatLng(); setPt(p.lat, p.lng); });
+      ord.map.on('click', (e) => { ord.mk.setLatLng(e.latlng); setPt(e.latlng.lat, e.latlng.lng); });
+    } else $('#pickmap').outerHTML = '<p class="mut">Peta tidak termuat — pakai tombol lokasi di atas.</p>';
+    info();
+  };
+  const drawOpt = () => {
+    if (ord.map) { ord.map.remove(); ord.map = null; }
+    const pay = $('#pay').value, box = $('#payopt');
+    if (pay === 'cod') {
+      const opt = (v, ic, t, d) => `<label class="opt"><input type="radio" name="mt" value="${v}"${ord.meet === v ? ' checked' : ''}><span>${ic} <b>${t}</b><br><span class="mut">${d}</span></span></label>`;
+      box.innerHTML = '<label>Di mana COD-nya?</label><div class="opts">' +
+        opt('shop', '🔧', 'Di bengkel', 'Anda datang ke ' + esc(s.address)) +
+        opt('mid', '🤝', 'Titik tengah', 'Sama-sama hemat bensin: dihitung dari lokasi Anda dan bengkel') +
+        opt('other', '📌', 'Tempat lain', 'Pilih sendiri di peta (mis. minimarket, SPBU)') + '</div><div id="mtbox"></div>';
+      const drawMt = () => {
+        const mb = $('#mtbox');
+        if (ord.meet === 'shop') { mb.innerHTML = `<div class="mut">📍 <a target="_blank" rel="noopener" href="${gmapsOpen(s)}">Lihat lokasi bengkel</a> · <a target="_blank" rel="noopener" href="${gmapsRoute(s)}">Rute</a></div>`; return; }
+        mb.innerHTML = `<button class="sec" id="gps">📡 ${ord.meet === 'mid' ? 'Hitung titik tengah dari lokasi saya' : 'Pakai lokasi saya sekarang'}</button><p class="mut">${ord.meet === 'mid' ? 'Titik tengah bisa digeser kalau jatuh di tempat yang tidak cocok.' : 'Atau ketuk peta / geser pin ke tempat yang diinginkan.'}</p><div id="pickmap" class="minimap"></div><div id="mtinfo"></div><label>Nama tempat / patokan${ord.meet === 'other' ? '' : ' (opsional)'}</label><input id="mtlabel" maxlength="100" placeholder="mis. depan Indomaret Jl. Merdeka" value="${esc(ord.label)}">`;
+        $('#mtlabel').oninput = (e) => { ord.label = e.target.value; };
+        drawPick(ord.meet);
+      };
+      box.querySelectorAll('[name=mt]').forEach((r) => r.onchange = () => { ord.meet = r.value; ord.pt = null; drawMt(); });
+      drawMt();
+    } else {
+      box.innerHTML = `<label>Pengiriman</label><div class="opts">
+        <label class="opt"><input type="radio" name="dl" value="antar"${ord.delivery === 'antar' ? ' checked' : ''}><span>🚚 <b>Diantar bengkel ke alamat saya</b><br><span class="mut">Barang diantar oleh pihak bengkel. Ongkir disepakati lewat chat.</span></span></label>
+        <label class="opt"><input type="radio" name="dl" value="ambil"${ord.delivery === 'ambil' ? ' checked' : ''}><span>🏪 <b>Ambil sendiri di bengkel</b><br><span class="mut">Tanpa ongkir. Alamat bengkel: ${esc(s.address)}</span></span></label></div><div id="dlbox"></div>`;
+      const drawDl = () => {
+        const d = $('#dlbox');
+        if (ord.delivery === 'ambil') { d.innerHTML = ''; return; }
+        d.innerHTML = `<label>Alamat pengiriman <b>(wajib)</b></label><textarea id="addr" maxlength="200" placeholder="Jalan, nomor rumah, RT/RW, kelurahan, kecamatan, patokan">${esc(ord.addr)}</textarea>
+          <button class="sec" id="gps">📍 Sertakan titik GPS saya (opsional, membantu kurir)</button><div id="mtinfo" class="mut">${ord.dest ? '✅ Titik GPS disertakan' : ''}</div>`;
+        $('#addr').oninput = (e) => { ord.addr = e.target.value; };
+        $('#gps').onclick = guard(async () => { ord.dest = await getPos(); $('#mtinfo').textContent = '✅ Titik GPS disertakan (±' + Math.round(ord.dest.acc || 0) + ' m)'; });
+      };
+      box.querySelectorAll('[name=dl]').forEach((r) => r.onchange = () => { ord.delivery = r.value; drawDl(); });
+      drawDl();
+    }
   };
   const renderCart = () => {
+    if (ord.map) { ord.map.remove(); ord.map = null; }
     const items = Object.entries(cart[s.id] || {}).map(([pid, q]) => ({ p: s.products.find((x) => x.id === pid), q })).filter((x) => x.p);
     if (!items.length) { $('#cart').innerHTML = '<span class="mut">Kosong</span>'; return; }
     const allow = (m) => items.every((x) => x.p.payment === 'both' || x.p.payment === m);
     const total = items.reduce((t, x) => t + x.p.price * x.q, 0);
     $('#cart').innerHTML = items.map((x) => `<div class="row">${esc(x.p.name)} × ${x.q} <button class="sec" data-dec="${x.p.id}">−</button></div>`).join('') + `<p><b>Total ${rp(total)}</b></p>
       <label>Pembayaran</label><select id="pay">${allow('cod') ? '<option value="cod">COD (bayar di tempat)</option>' : ''}${allow('online') ? '<option value="online">Online (transfer)</option>' : ''}</select>
-      <label>Alamat / titik temu (dienkripsi ARIA-256-GCM)</label><input id="addr" maxlength="200"><label>Catatan</label><textarea id="note" maxlength="300"></textarea>
-      <button id="order">Kirim pesanan</button><p class="mut">Pembayaran online di prototipe ini hanya dicatat; integrasikan payment gateway untuk produksi.</p>`;
+      <div id="payopt"></div><label>Catatan (opsional)</label><textarea id="note" maxlength="300"></textarea>
+      <button id="order">Kirim pesanan</button><p class="mut">Pesanan baru <b>selesai</b> setelah Anda menekan “Sudah diterima” — bengkel tidak bisa menyelesaikannya sendiri. Pembayaran online di prototipe ini hanya dicatat.</p>`;
     document.querySelectorAll('[data-dec]').forEach((b) => b.onclick = () => { const k = b.dataset.dec; cart[s.id][k]--; if (cart[s.id][k] <= 0) delete cart[s.id][k]; renderCart(); });
-    if ($('#order')) $('#order').onclick = guard(async () => {
+    if (!$('#pay')) return;
+    $('#pay').onchange = drawOpt; drawOpt();
+    $('#order').onclick = guard(async () => {
       if (!(await requireLogin())) return;
-      if (!$('#pay').value) return toast('Barang di keranjang tidak punya metode bayar yang sama', true);
-      const r = await api(`/api/shops/${s.id}/orders`, 'POST', { items: items.map((x) => ({ productId: x.p.id, qty: x.q })), payment: $('#pay').value, address: $('#addr').value, note: $('#note').value });
-      cart[s.id] = {}; toast('Pesanan terkirim! Total ' + rp(r.total)); window.justOrdered = true; location.hash = '#/orders';
+      const pay = $('#pay').value; if (!pay) return toast('Barang di keranjang tidak punya metode bayar yang sama', true);
+      const req = { items: items.map((x) => ({ productId: x.p.id, qty: x.q })), payment: pay, note: $('#note').value };
+      if (pay === 'cod') {
+        if (ord.meet !== 'shop' && !ord.pt) return toast('Tentukan titik COD dulu (tombol lokasi atau ketuk peta)', true);
+        if (ord.meet === 'other' && ord.label.trim().length < 3) return toast('Tulis nama / patokan tempat COD', true);
+        req.meet = ord.meet === 'shop' ? { kind: 'shop' } : { kind: ord.meet, lat: ord.pt.lat, lng: ord.pt.lng, label: ord.label.trim() };
+      } else {
+        req.delivery = ord.delivery;
+        if (ord.delivery === 'antar') {
+          if (ord.addr.trim().length < 8) return toast('Alamat pengiriman wajib diisi (jalan, nomor, kelurahan)', true);
+          req.address = ord.addr; if (ord.dest) req.dest = { lat: ord.dest.lat, lng: ord.dest.lng };
+        }
+      }
+      const r = await api(`/api/shops/${s.id}/orders`, 'POST', req);
+      cart[s.id] = {}; ord.pt = null; ord.dest = null; ord.addr = ''; ord.label = '';
+      toast('Pesanan terkirim! Total ' + rp(r.total)); window.justOrdered = true; location.hash = '#/orders';
     });
   };
   $('#onlyToday').onchange = renderProds; renderProds(); renderCart();
@@ -273,26 +349,80 @@ async function viewShop(id, auto) {
   if (auto === 'chat') $('#openchat').click();
 }
 
+/* ---- bantu: lokasi, jarak, status pesanan ---- */
+function getPos() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Perangkat ini tidak mendukung lokasi'));
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: p.coords.accuracy }),
+      (e) => rej(new Error(e.code === 1 ? 'Izin lokasi ditolak. Aktifkan lokasi untuk situs ini.' : 'Lokasi belum terdeteksi, coba lagi di tempat terbuka')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+  });
+}
+function km(a, b) {
+  const R = 6371, r = (x) => x * Math.PI / 180, dl = r(b.lat - a.lat), dg = r(b.lng - a.lng);
+  const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dg / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const MODE = { cod: '🤝 COD (bayar di tempat)', antar: '🚚 Online — diantar bengkel', ambil: '🏪 Online — ambil di bengkel' };
+const stLabel = (o) => ({ baru: 'Menunggu bengkel', diproses: 'Diproses', dikirim: o.mode === 'antar' ? 'Sedang diantar' : o.mode === 'ambil' ? 'Siap diambil' : 'Siap bertemu (COD)', selesai: 'Selesai ✓ (dikonfirmasi pembeli)', ditolak: 'Ditolak bengkel', dibatalkan: 'Dibatalkan pembeli' }[o.status] || o.status);
+const lnk = (p, t, f) => `<a target="_blank" rel="noopener" href="${f(p)}">${t}</a>`;
+const orderInfo = (o) => `<div class="mut">${MODE[o.mode] || (o.payment === 'cod' ? MODE.cod : '💳 Online')}</div>` +
+  (o.meet ? `<div class="mut">📍 ${esc(o.meet.label)} · ${lnk(o.meet, 'Peta', gmapsOpen)} · ${lnk(o.meet, 'Rute', gmapsRoute)}</div>` : '') +
+  (o.mode === 'antar' ? `<div class="mut">🏠 Alamat antar: ${esc(o.address)}${o.dest ? ' · ' + lnk(o.dest, 'Titik GPS', gmapsOpen) + ' · ' + lnk(o.dest, 'Rute', gmapsRoute) : ''}</div>` : '') +
+  (!o.mode && o.address ? `<div class="mut">📍 ${esc(o.address)}</div>` : '') + (o.note ? `<div class="mut">📝 ${esc(o.note)}</div>` : '');
+
 /* UI chat bersama (pembeli & admin) */
 function chatUI(box, sid, tid, role, admins) {
   box.innerHTML = `<div class="card"><div class="row"><b id="peer"></b><span id="peerst"></span></div><div class="chat" id="msgs"></div>${role === 'buyer' ? '<div class="chips"><button class="sec" data-q="Apakah barangnya masih ada?">Masih ada?</button><button class="sec" data-q="Saya mau pesan ">Saya mau pesan…</button><button class="sec" data-q="Bisa COD? Berapa ongkirnya?">Bisa COD?</button></div>' : ''}
-    <div class="row"><input id="txt" maxlength="1000" placeholder="Tulis pesan…" class="grow"><button id="send">Kirim</button></div>
+    <div class="row"><input id="txt" maxlength="1000" placeholder="Tulis pesan…" class="grow"><button class="sec" id="loc" title="Kirim lokasi saya">📍</button><button class="sec" id="vn" title="Rekam pesan suara (maks 14 detik)">🎤</button><button id="send">Kirim</button></div>
     <div class="row${admins.length > 1 ? '' : ' hidden'}"><select id="xfer"><option value="">Alihkan ke admin lain…</option>${admins.map((a) => `<option value="${esc(a.alias)}">${esc(a.label)} (${esc(a.status)})</option>`).join('')}</select><button class="sec" id="xgo">Alihkan</button></div>
-    <p class="mut">Tersimpan terenkripsi ARIA-256-GCM. Identitas Anda hanya tampil sebagai alias.</p></div>`;
+    <p class="mut">📍 kirim lokasi · 🎤 pesan suara (maks 14 detik). Tersimpan terenkripsi ARIA-256-GCM. Identitas Anda hanya tampil sebagai alias.</p></div>`;
   let last = 0; const msgs = $('#msgs', box);
+  const node = (m) => {
+    const d = document.createElement('div');
+    d.className = 'msg ' + (m.from === 'system' ? 'sys' : m.from === role ? 'me' : '');
+    if (m.kind === 'loc') d.innerHTML = `📍 <b>Lokasi dibagikan</b>${m.label ? '<br>' + esc(m.label) : ''}<br>${lnk(m, 'Buka peta', gmapsOpen)} · ${lnk(m, 'Rute ke sini', gmapsRoute)}`;
+    else if (m.kind === 'vn') { if (m.audio) d.innerHTML = `🎤 ${esc(m.dur)} dtk<br><audio controls preload="none" src="${esc(m.audio)}"></audio>`; else d.textContent = '🎤 Pesan suara sudah kedaluwarsa'; }
+    else d.textContent = m.text;
+    return d;
+  };
   const poll = async () => {
     const r = await api(`/api/shops/${sid}/chat/${tid}?after=${last}`);
     $('#peer', box).textContent = role === 'buyer' ? (r.admin?.label || '—') : r.buyerAlias; $('#peerst', box).innerHTML = role === 'buyer' && r.admin ? stBadge(r.admin.status) : '';
-    for (const m of r.messages) {
-      last = m.n; const d = document.createElement('div');
-      d.className = 'msg ' + (m.from === 'system' ? 'sys' : m.from === role ? 'me' : ''); d.textContent = m.text; msgs.appendChild(d);
-    }
+    for (const m of r.messages) { last = m.n; msgs.appendChild(node(m)); }
     if (r.messages.length) msgs.scrollTop = msgs.scrollHeight;
     if (last) { markSeen('c' + tid, last); renderNav(); }
   };
-  const send = guard(async () => { const v = $('#txt', box).value.trim(); if (!v) return; $('#txt', box).value = ''; await api(`/api/shops/${sid}/chat/${tid}/messages`, 'POST', { text: v }); await poll(); });
+  const post = async (b) => { await api(`/api/shops/${sid}/chat/${tid}/messages`, 'POST', b); await poll(); };
+  const send = guard(async () => { const v = $('#txt', box).value.trim(); if (!v) return; $('#txt', box).value = ''; await post({ text: v }); });
   box.querySelectorAll('[data-q]').forEach((b) => b.onclick = () => { $('#txt', box).value = b.dataset.q; $('#txt', box).focus(); });
   $('#send', box).onclick = send; $('#txt', box).onkeydown = (e) => e.key === 'Enter' && send();
+  $('#loc', box).onclick = guard(async () => {
+    if (!confirm('Kirim lokasi Anda saat ini ke lawan chat?')) return;
+    const p = await getPos(); await post({ kind: 'loc', lat: p.lat, lng: p.lng, label: '' });
+  });
+  let rec = null;
+  $('#vn', box).onclick = guard(async () => {
+    const btn = $('#vn', box);
+    if (rec) { rec.stop(); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) throw new Error('Perekam suara tidak didukung di browser ini');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => { throw new Error('Izin mikrofon ditolak. Aktifkan mikrofon untuk situs ini.'); });
+    const mt = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
+    const r = new MediaRecorder(stream, mt ? { mimeType: mt, audioBitsPerSecond: 12000 } : { audioBitsPerSecond: 12000 });
+    const chunks = [], t0 = Date.now(); rec = r;
+    const tick = setInterval(() => { const sec = Math.floor((Date.now() - t0) / 1000); btn.textContent = '⏹ ' + sec; if (sec >= 14) r.stop(); }, 300);
+    btn.textContent = '⏹ 0'; btn.classList.add('rec');
+    const cancel = () => { r.cancelled = true; if (r.state !== 'inactive') r.stop(); }; window.addEventListener('hashchange', cancel, { once: true });
+    r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    r.onstop = async () => {
+      clearInterval(tick); stream.getTracks().forEach((t) => t.stop()); rec = null; btn.textContent = '🎤'; btn.classList.remove('rec');
+      if (r.cancelled) return;
+      const dur = Math.max(1, Math.round((Date.now() - t0) / 1000));
+      const url = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(new Blob(chunks, { type: r.mimeType || mt || 'audio/webm' })); });
+      if (url.length > 56000) return toast('Rekaman terlalu panjang, coba lebih singkat (maks 14 detik)', true);
+      try { await post({ kind: 'vn', audio: url, dur }); } catch (e) { toast(e.message, true); }
+    };
+    r.start();
+  });
   $('#xgo', box).onclick = guard(async () => { const v = $('#xfer', box).value; if (!v) return; const a = await api(`/api/shops/${sid}/chat/${tid}/transfer`, 'POST', { alias: v }); toast('Dialihkan ke ' + a.label); await poll(); });
   poll().catch((e) => toast(e.message, true)); timers.push(setInterval(() => poll().catch(() => {}), 5000));
 }
@@ -408,13 +538,14 @@ async function paneOrders(pane, id) {
   const list = await api(`/api/shops/${id}/orders`);
   const shopInfo = await api('/api/shops/' + id);
   markSeen('o' + id, list.length); renderNav();
-  pane.innerHTML = list.length ? list.map((o) => `<div class="card"><div class="row"><b>#${esc(o.id)}</b><span class="badge">${esc(o.buyerAlias)}</span>${payBadge(o.payment)}<span class="badge">${esc(o.status)}</span><span class="mut">${esc(fmtTime(o.created))}</span></div>
+  const nextLbl = (o) => o.mode === 'antar' ? '🚚 Mulai antar' : o.mode === 'ambil' ? '🏪 Siap diambil' : '🤝 Siap bertemu (COD)';
+  pane.innerHTML = list.length ? list.map((o) => `<div class="card"><div class="row"><b>#${esc(o.id)}</b><span class="badge">${esc(o.buyerAlias)}</span>${payBadge(o.payment)}<span class="badge b-${esc(o.status)}">${esc(stLabel(o))}</span><span class="mut">${esc(fmtTime(o.created))}</span></div>
     <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div>
-    ${o.address ? `<div class="mut">📍 ${esc(o.address)}</div>` : ''}${o.note ? `<div class="mut">📝 ${esc(o.note)}</div>` : ''}
-    <div class="row">${['diproses', 'dikirim', 'selesai', 'ditolak'].map((st) => `<button class="${st === 'ditolak' ? 'danger' : 'sec'}" data-o="${o.id}" data-s="${st}">${st}</button>`).join('')}</div>
-    <div class="row"><button data-oc="${o.id}" data-tid="${esc(o.tid)}">💬 Chat dengan ${esc(o.buyerAlias)} tentang pesanan ini</button></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>';
+    ${orderInfo(o)}
+    <div class="row">${o.status === 'baru' ? `<button data-o="${o.id}" data-s="diproses">✅ Terima & proses</button>` : ''}${o.status === 'diproses' ? `<button data-o="${o.id}" data-s="dikirim">${nextLbl(o)}</button>` : ''}${o.status === 'baru' || o.status === 'diproses' ? `<button class="danger" data-o="${o.id}" data-s="ditolak">Tolak</button>` : ''}${o.status === 'dikirim' ? '<span class="mut">⏳ Menunggu pembeli menekan “Sudah diterima”. Selesai hanya dikonfirmasi pembeli.</span>' : ''}</div>
+    <div class="row"><button class="sec" data-oc="${o.id}" data-tid="${esc(o.tid)}">💬 Chat dengan ${esc(o.buyerAlias)} tentang pesanan ini</button></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>';
   document.querySelectorAll('[data-oc]').forEach((b) => b.onclick = guard(() => toggleChat(b, id, 'admin', shopInfo.admins)));
-  document.querySelectorAll('[data-o]').forEach((b) => b.onclick = guard(async () => { await api(`/api/shops/${id}/orders/${b.dataset.o}/status`, 'POST', { status: b.dataset.s }); toast('Status pesanan diubah'); paneOrders(pane, id); }));
+  document.querySelectorAll('[data-o]').forEach((b) => b.onclick = guard(async () => { if (b.dataset.s === 'ditolak' && !confirm('Tolak pesanan ini? Stok dikembalikan.')) return; await api(`/api/shops/${id}/orders/${b.dataset.o}/status`, 'POST', { status: b.dataset.s }); toast('Status pesanan diubah'); paneOrders(pane, id); }));
 }
 async function paneChat(pane, id, s, tid0) {
   pane.innerHTML = '<div class="split"><div id="tlist"></div><div id="cbox"></div></div>';
@@ -467,10 +598,17 @@ async function viewInbox() {
 async function viewMyOrders() {
   if (!(await requireLogin())) return;
   const list = await api('/api/my/orders');
-  app.innerHTML = '<h1>Pesanan saya</h1>' + (list.length ? list.map((o) => `<div class="card"><div class="row"><b>${esc(o.shopName)}</b><span class="badge">${esc(o.status)}</span>${payBadge(o.payment)}<span class="mut">${esc(fmtTime(o.created))}</span></div>
-    <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div><div class="row"><button data-oc="${o.id}" data-tid="${esc(o.tid)}" data-shop="${esc(o.shopId)}">💬 Chat bengkel tentang pesanan ini</button><a class="btn sec" href="#/shop/${esc(o.shopId)}">Lihat bengkel</a></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>');
-  document.querySelectorAll('[data-oc]').forEach((b) => b.onclick = guard(() => toggleChat(b, b.dataset.shop, 'buyer', [])));
-  if (window.justOrdered && list.length) { window.justOrdered = false; document.querySelector('[data-oc]').click(); }
+  const render = (list) => {
+    app.innerHTML = '<h1>Pesanan saya</h1>' + (list.length ? list.map((o) => `<div class="card"><div class="row"><b>${esc(o.shopName)}</b><span class="badge b-${esc(o.status)}">${esc(stLabel(o))}</span>${payBadge(o.payment)}<span class="mut">${esc(fmtTime(o.created))}</span></div>
+    <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div>${orderInfo(o)}
+    <div class="row">${o.status === 'dikirim' ? `<button data-ok="${o.id}" data-shop="${esc(o.shopId)}">✅ Sudah diterima</button>` : ''}${o.status === 'baru' ? `<button class="danger" data-cx="${o.id}" data-shop="${esc(o.shopId)}">Batalkan pesanan</button>` : ''}${o.status === 'diproses' ? '<span class="mut">Bengkel sedang memproses. Tombol “Sudah diterima” muncul saat barang diantar / siap.</span>' : ''}</div>
+    <div class="row"><button class="sec" data-oc="${o.id}" data-tid="${esc(o.tid)}" data-shop="${esc(o.shopId)}">💬 Chat bengkel tentang pesanan ini</button><a class="btn sec" href="#/shop/${esc(o.shopId)}">Lihat bengkel</a></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>');
+    document.querySelectorAll('[data-oc]').forEach((b) => b.onclick = guard(() => toggleChat(b, b.dataset.shop, 'buyer', [])));
+    document.querySelectorAll('[data-ok]').forEach((b) => b.onclick = guard(async () => { if (!confirm('Pastikan barang sudah benar-benar Anda terima (dan sudah dibayar bila COD). Lanjut tandai selesai?')) return; await api(`/api/shops/${b.dataset.shop}/orders/${b.dataset.ok}/confirm`, 'POST', {}); toast('Pesanan selesai. Terima kasih!'); render(await api('/api/my/orders')); }));
+    document.querySelectorAll('[data-cx]').forEach((b) => b.onclick = guard(async () => { if (!confirm('Batalkan pesanan ini?')) return; await api(`/api/shops/${b.dataset.shop}/orders/${b.dataset.cx}/cancel`, 'POST', {}); toast('Pesanan dibatalkan'); render(await api('/api/my/orders')); }));
+    if (window.justOrdered && list.length) { window.justOrdered = false; document.querySelector('[data-oc]').click(); }
+  };
+  render(list);
 }
 
 /* ------------------------------------------------------------ start */
