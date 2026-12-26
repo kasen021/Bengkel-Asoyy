@@ -40,11 +40,11 @@ async function signNonce(nonce) {
   return b64(await crypto.subtle.sign({ name: 'RSA-PSS', saltLength: 32 }, k, enc.encode(nonce)));
 }
 async function createAccount(setMsg) {
-  setMsg('Membuat kunci RSA-4096… (bisa 5–30 detik)');
+  setMsg('Membuat akun Anda… (bisa 5–30 detik)');
   const kp = await crypto.subtle.generateKey({ name: 'RSA-PSS', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
   LS.set('bk.priv', b64(await crypto.subtle.exportKey('pkcs8', kp.privateKey)));
   LS.set('bk.pub', b64(await crypto.subtle.exportKey('spki', kp.publicKey)));
-  setMsg('Menghitung bukti kerja anti-bot…');
+  setMsg('Menyelesaikan pendaftaran…');
   const ch = await api('/api/challenge');
   const counter = await solvePow(ch.nonce, ch.bits);
   const r = await api('/api/auth/register', 'POST', { publicKey: LS.get('bk.pub'), cid: ch.cid, counter, sig: await signNonce(ch.nonce) });
@@ -84,7 +84,7 @@ function renderNav() {
   const items = [['#/', 'Bengkel']];
   if (me) items.push(myShops.length ? ['#/dash/' + myShops[0].id, '🔧 Bengkel saya'] : ['#/orders', '🛒 Pesanan saya']);
   if (me) items.push(['#/inbox', '🔔 Kotak masuk' + (un ? ` <span class="dot">${un}</span>` : '')]);
-  items.push(['#/account', me ? '🔑 ' + me.slice(0, 6) : 'Masuk / Daftar']);
+  items.push(['#/account', me ? '👤 ' + me.slice(0, 6) : 'Masuk / Daftar']);
   nav.innerHTML = items.map(([h, l]) => `<a href="${h}">${l}</a>`).join('');
 }
 function ding() {
@@ -113,6 +113,9 @@ const stBadge = (s) => `<span class="badge b-${esc(s)}">${s === 'online' ? '● 
 const payBadge = (p) => p === 'both' ? '<span class="badge b-cod">COD</span> <span class="badge b-online-pay">Online</span>' : p === 'cod' ? '<span class="badge b-cod">COD</span>' : '<span class="badge b-online-pay">Online</span>';
 const fmtDate = (d) => d === meta.today ? 'Hari ini' : d;
 const fmtTime = (t) => new Date(t).toLocaleString('id-ID', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
+const stars = (n) => { const f = Math.round(n); return `<span class="stars" aria-label="${n} dari 5">${'★'.repeat(f)}<i>${'★'.repeat(5 - f)}</i></span>`; };
+const ratingLine = (r) => r && r.count ? `<span class="rt">★ ${r.avg.toFixed(1)}</span> <span class="mut">(${r.count} ulasan)</span>` : '<span class="mut">Belum ada ulasan</span>';
+const soldTxt = (n) => n >= 1000 ? Math.floor(n / 100) / 10 + 'rb+' : String(n);
 const hasLeaflet = () => typeof L !== 'undefined';
 function getPos() {
   return new Promise((res) => navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { timeout: 8000 }) : res(null));
@@ -174,7 +177,7 @@ async function viewHome() {
   <p class="lead">Lihat bengkel di peta, cek jualan hari ini, lalu chat atau pesan. Tanpa email dan tanpa nomor HP.</p>
   <div class="two">
    <div class="card pick"><h3>🛒 Saya pembeli</h3><ol class="steps">
-    <li>Klik <b>Akun → Buat akun baru</b>. Tunggu sebentar, kunci akun dibuat di HP/browser Anda. Simpan cadangannya.</li>
+    <li>Klik <b>Akun → Buat akun baru</b>. Tunggu sebentar sampai akun jadi di HP/browser Anda, lalu simpan cadangannya.</li>
     <li>Cari bengkel di bawah atau tekan <b>📍 Lokasi saya</b>.</li>
     <li>Buka bengkel → pilih barang → <b>Kirim pesanan</b> atau <b>💬 Chat bengkel</b>.</li></ol>
     <a href="#/account" class="btn">Buat akun pembeli</a></div>
@@ -186,14 +189,15 @@ async function viewHome() {
   </div></section>
   <h2>Bengkel di sekitar Anda</h2>
   <div class="row card"><input id="q" placeholder="Cari bengkel / alamat / barang (mis. knalpot)" class="grow"><button id="go">Cari</button><button class="sec" id="loc">📍 Lokasi saya</button></div>
+  <div class="chips sortbar"><span class="mut">Urutkan:</span><button class="sec on" data-sort="">Terdekat / terbaru</button><button class="sec" data-sort="rating">⭐ Rating tertinggi</button><button class="sec" data-sort="sold">🔥 Terlaris</button></div>
   <div id="map" class="map big"></div><div id="list" class="grid"></div>`;
-  let shops = [];
+  let shops = [], sort = '';
   const load = async () => {
-    const p = new URLSearchParams({ q: $('#q').value });
+    const p = new URLSearchParams({ q: $('#q').value, sort });
     if (userPos) { p.set('lat', userPos.lat); p.set('lng', userPos.lng); }
     shops = await api('/api/shops?' + p);
     $('#list').innerHTML = shops.length ? shops.map((s) => `<div class="card shopcard"><a href="#/shop/${s.id}"><h3>🏍️ ${esc(s.name)}</h3></a>
-      <div class="mut">📍 ${esc(s.address)}</div><div class="row">
+      <div class="shoprate">${ratingLine(s.rating)}<span class="sep">|</span><span>Terjual ${soldTxt(s.rating.sold)}</span></div><div class="mut">📍 ${esc(s.address)}</div><div class="row">
       ${s.distanceKm != null ? `<span class="badge">${s.distanceKm} km dari Anda</span>` : ''}
       <span class="badge">${s.productsToday} jualan hari ini</span>${s.adminsOnline ? '<span class="badge b-online">admin online</span>' : '<span class="badge b-offline">admin offline</span>'}</div>
       <div class="row"><a class="btn" href="#/shop/${s.id}">Lihat & chat</a><a class="btn sec" target="_blank" rel="noopener" href="${gmapsRoute(s)}">🧭 Rute</a></div></div>`).join('') : '<p class="mut">Belum ada bengkel. Jadilah yang pertama mendaftar!</p>';
@@ -205,6 +209,7 @@ async function viewHome() {
       if (userPos) L.circleMarker([userPos.lat, userPos.lng], { radius: 8 }).addTo(map).bindPopup('Lokasi Anda');
     } else $('#map').outerHTML = '<p class="mut">Peta tidak termuat (butuh internet ke unpkg/OSM). Daftar bengkel tetap bisa dipakai.</p>';
   };
+  document.querySelectorAll('[data-sort]').forEach((b) => b.onclick = guard(async () => { sort = b.dataset.sort; document.querySelectorAll('[data-sort]').forEach((x) => x.classList.toggle('on', x === b)); await load(); }));
   $('#go').onclick = guard(load);
   $('#q').onkeydown = (e) => e.key === 'Enter' && load().catch((x) => toast(x.message, true));
   $('#loc').onclick = guard(async () => { userPos = await getPos(); if (!userPos) return toast('Lokasi tidak diizinkan', true); await load(); });
@@ -217,6 +222,7 @@ async function viewShop(id, auto) {
   const todays = s.products.filter((p) => p.date === meta.today);
   const shareText = () => `🏍️ ${s.name} — jualan ${fmtDate(meta.today)} (${meta.today})\n` + (todays.length ? todays.map((p) => `• ${p.name} — ${rp(p.price)} (${p.payment === 'both' ? 'COD/Online' : p.payment.toUpperCase()})`).join('\n') : '(belum ada jualan hari ini)') + `\n📍 ${s.address}\n💬 Chat tanpa nomor: ${location.origin}/#/shop/${s.id}`;
   app.innerHTML = `<div class="row"><h1>${esc(s.name)}</h1></div>
+  <div class="statbar"><div id="gorev" class="lk"><b>★ ${s.rating.count ? s.rating.avg.toFixed(1) : '–'}</b><span>${s.rating.count} ulasan</span></div><div><b>${soldTxt(s.rating.sold)}</b><span>Terjual</span></div><div><b>${s.products.length}</b><span>Produk</span></div><div><b>${s.admins.filter((a) => a.status === 'online').length ? 'Online' : 'Offline'}</b><span>Admin</span></div></div>
   <p>${esc(s.description)}</p>
   <div class="card loc"><h3>📍 Lokasi bengkel</h3><div>${esc(s.address)}</div><div class="mut">Titik peta: ${(+s.lat).toFixed(5)}, ${(+s.lng).toFixed(5)}</div>
    <div class="row"><a class="btn" target="_blank" rel="noopener" href="${gmapsOpen(s)}">Buka di Google Maps</a><a class="btn sec" target="_blank" rel="noopener" href="${gmapsRoute(s)}">🧭 Rute ke sini</a></div>
@@ -225,14 +231,27 @@ async function viewShop(id, auto) {
   <div class="split"><div>
     <h2>Jualan</h2>${s.isAdmin ? '' : '<div class="howto">🛒 <b>Cara pesan:</b> ① tekan <b>+ Keranjang</b> pada barang ② isi alamat di bagian <b>Keranjang</b> ③ tekan <b>Kirim pesanan</b>. Mau tanya dulu? Pakai tombol <b>💬 Chat</b>.</div>'}<div class="row"><label><input type="checkbox" id="onlyToday" checked class="auto"> hanya hari ini (${esc(meta.today)})</label></div>
     <div id="prods"></div></div>
-  <div><h2>Admin & chat</h2><div class="card" id="admins"><p class="mut">Tidak perlu nomor HP: tekan tombol chat di bawah. Pesan terenkripsi.</p>${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)}${a.wa ? ` <a class="btn sec wa" target="_blank" rel="noopener" href="https://wa.me/${esc(a.wa)}?text=${encodeURIComponent('Halo ' + s.name + ', saya lihat di BengkelMarket. ')}">💬 WhatsApp</a>` : ''}</div>`).join('')}${s.contact ? `<p class="mut">Kontak lain dari pemilik: ${esc(s.contact)}</p>` : ''}</div>
+  <div><h2>Admin & chat</h2><div class="card" id="admins"><p class="mut">Tidak perlu nomor HP: tekan tombol chat di bawah.</p>${s.admins.map((a) => `<div class="row"><b>${esc(a.label)}</b> ${stBadge(a.status)}${a.wa ? ` <a class="btn sec wa" target="_blank" rel="noopener" href="https://wa.me/${esc(a.wa)}?text=${encodeURIComponent('Halo ' + s.name + ', saya lihat di BengkelMarket. ')}">💬 WhatsApp</a>` : ''}</div>`).join('')}${s.contact ? `<p class="mut">Kontak lain dari pemilik: ${esc(s.contact)}</p>` : ''}</div>
     <div id="chatbox"></div>
-    <h2>Keranjang</h2><div class="card" id="cart"></div></div></div>`;
+    <h2>Keranjang</h2><div class="card" id="cart"></div></div></div>
+  <h2 id="rev">Ulasan pembeli</h2><div id="revs" class="card"><span class="mut">Memuat ulasan…</span></div>`;
+  const loadRevs = async () => {
+    const r = await api(`/api/shops/${s.id}/reviews`);
+    const mx = Math.max(1, ...r.dist);
+    $('#revs').innerHTML = (r.count ? `<div class="revsum"><div class="big"><b>${r.avg.toFixed(1)}</b><span>dari 5</span>${stars(r.avg)}<div class="mut">${r.count} ulasan</div></div><div class="bars">${[5, 4, 3, 2, 1].map((n) => `<div class="bar"><span>${n} ★</span><div><i style="width:${Math.round(r.dist[n - 1] / mx * 100)}%"></i></div><span>${r.dist[n - 1]}</span></div>`).join('')}</div></div>` : '<p class="mut">Belum ada ulasan. Ulasan muncul setelah pembeli menyelesaikan pesanan.</p>') +
+      r.list.map((v) => `<div class="rev"><div class="row"><b>${esc(v.alias)}</b><span class="vf">✔ Pembelian terverifikasi</span><span class="mut">${esc(fmtTime(v.t))}</span></div>${stars(v.rating)}<div class="mut">Dibeli: ${esc(v.items.join(', '))}</div>${v.text ? `<p>${esc(v.text)}</p>` : ''}
+        ${v.reply ? `<div class="reply"><b>💬 Balasan penjual</b><br>${esc(v.reply)}</div>` : ''}${r.isAdmin ? `<button class="sec" data-reply="${esc(v.id)}">${v.reply ? 'Ubah balasan' : 'Balas'}</button>` : ''}</div>`).join('');
+    document.querySelectorAll('[data-reply]').forEach((b) => b.onclick = guard(async () => { const t = prompt('Balasan untuk pembeli (kosongkan untuk menghapus):'); if (t === null) return; await api(`/api/shops/${s.id}/reviews/${b.dataset.reply}/reply`, 'POST', { text: t }); await loadRevs(); }));
+  };
+  $('#gorev').onclick = () => $('#rev').scrollIntoView({ behavior: 'smooth' });
+  loadRevs().catch(() => { $('#revs').innerHTML = '<span class="mut">Ulasan belum bisa dimuat.</span>'; });
   const renderProds = () => {
     const only = $('#onlyToday').checked;
     const list = s.products.filter((p) => !only || p.date === meta.today);
     $('#prods').innerHTML = list.length ? list.map((p) => `<div class="card prod">${phHtml(p)}<div class="pb"><div class="row"><h3>${esc(p.name)}</h3><span class="badge">${esc(p.category)}</span></div>
-      <div><span class="price">${rp(p.price)}</span> ${payBadge(p.payment)} <span class="badge">${esc(fmtDate(p.date))}</span></div>
+      <div><span class="price">${rp(p.price)}</span></div>
+      <div class="prate">${p.rcount ? `<span class="rt">★ ${p.ravg.toFixed(1)}</span>` : '<span class="mut">Baru</span>'}<span class="sep">|</span><span>Terjual ${soldTxt(p.sold)}</span></div>
+      <div>${payBadge(p.payment)} <span class="badge">${esc(fmtDate(p.date))}</span></div>
       <div class="mut">Stok ${p.stock}${p.note ? ' • ' + esc(p.note) : ''}</div>
       ${p.stock > 0 && !s.isAdmin ? `<button data-add="${p.id}">+ Keranjang</button>` : '<span class="mut">habis</span>'}</div></div>`).join('') : (s.products.length ? `<p class="mut">Tidak ada jualan hari ini. Ada ${s.products.length} jualan di hari lain: hilangkan centang "hanya hari ini".</p>` : '<p class="mut">Bengkel ini belum memasang jualan. Anda tetap bisa bertanya lewat 💬 Chat.</p>');
     document.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { cart[s.id] = cart[s.id] || {}; cart[s.id][b.dataset.add] = (cart[s.id][b.dataset.add] || 0) + 1; renderCart(); toast('✅ Masuk keranjang. Pilih pembayaran dan titik temu / alamat, lalu tekan Kirim pesanan'); $('#cart').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
@@ -375,7 +394,7 @@ function chatUI(box, sid, tid, role, admins) {
   box.innerHTML = `<div class="card"><div class="row"><b id="peer"></b><span id="peerst"></span></div><div class="chat" id="msgs"></div>${role === 'buyer' ? '<div class="chips"><button class="sec" data-q="Apakah barangnya masih ada?">Masih ada?</button><button class="sec" data-q="Saya mau pesan ">Saya mau pesan…</button><button class="sec" data-q="Bisa COD? Berapa ongkirnya?">Bisa COD?</button></div>' : ''}
     <div class="row"><input id="txt" maxlength="1000" placeholder="Tulis pesan…" class="grow"><button class="sec" id="loc" title="Kirim lokasi saya">📍</button><button class="sec" id="vn" title="Rekam pesan suara (maks 14 detik)">🎤</button><button id="send">Kirim</button></div>
     <div class="row${admins.length > 1 ? '' : ' hidden'}"><select id="xfer"><option value="">Alihkan ke admin lain…</option>${admins.map((a) => `<option value="${esc(a.alias)}">${esc(a.label)} (${esc(a.status)})</option>`).join('')}</select><button class="sec" id="xgo">Alihkan</button></div>
-    <p class="mut">📍 kirim lokasi · 🎤 pesan suara (maks 14 detik). Tersimpan terenkripsi ARIA-256-GCM. Identitas Anda hanya tampil sebagai alias.</p></div>`;
+    <p class="mut">📍 kirim lokasi · 🎤 pesan suara (maks 14 detik). Identitas Anda hanya tampil sebagai alias.</p></div>`;
   let last = 0; const msgs = $('#msgs', box);
   const node = (m) => {
     const d = document.createElement('div');
@@ -430,18 +449,18 @@ function chatUI(box, sid, tid, role, admins) {
 /* ------------------------------------------------------------ akun */
 async function viewAccount() {
   const has = !!LS.get('bk.priv');
-  app.innerHTML = `<h1>Akun (kunci kriptografi)</h1><div class="card"><p><b>Cara kerja:</b> tekan <b>Buat akun baru</b>, tunggu sampai selesai (bisa sampai satu menit). Tidak ada email atau password: akun Anda adalah kunci di perangkat ini. Setelah itu <b>unduh cadangan</b> supaya bisa masuk dari perangkat lain. Satu akun bisa jadi pembeli sekaligus pemilik bengkel.</p></div><div class="card">
-  <p>Akun Anda adalah pasangan kunci <b>RSA-4096 (2048 × 2)</b> yang dibuat di perangkat ini. Tanpa email, tanpa nomor telepon. Kunci privat <b>tidak pernah</b> dikirim ke server — login memakai tanda tangan RSA-PSS atas nonce sekali pakai.</p>
+  app.innerHTML = `<h1>Akun saya</h1><div class="card"><p><b>Cara kerja:</b> tekan <b>Buat akun baru</b>, tunggu sampai selesai (bisa sampai satu menit). Tidak ada email atau password: akun Anda tersimpan di perangkat ini. Setelah itu <b>unduh cadangan</b> supaya bisa masuk dari perangkat lain. Satu akun bisa jadi pembeli sekaligus pemilik bengkel.</p></div><div class="card">
+  <p>Tanpa email, tanpa nomor telepon. Data akun hanya ada di perangkat Anda dan tidak pernah dikirim ke server.</p>
   ${has ? `<p>ID akun (bagikan ke pemilik bengkel bila ingin dijadikan admin):</p><pre class="key">${esc(LS.get('bk.uid'))}</pre>
-  <div class="row"><button id="login">Login</button><button class="sec" id="exp">⬇ Cadangkan kunci</button><button class="danger" id="del">Hapus dari perangkat</button></div>
-  <p class="mut">⚠ Kunci tersimpan di browser ini. Simpan cadangan; bila hilang, akun tidak bisa dipulihkan.</p>`
+  <div class="row"><button id="login">Login</button><button class="sec" id="exp">⬇ Cadangkan akun</button><button class="danger" id="del">Hapus dari perangkat</button></div>
+  <p class="mut">⚠ Akun tersimpan di browser ini. Simpan cadangan; bila hilang, akun tidak bisa dipulihkan.</p>`
     : `<div class="row"><button id="create">Buat akun baru</button><label class="row"><span>atau impor cadangan:</span><input type="file" id="imp" accept=".json"></label></div><p id="msg" class="mut"></p>`}
   </div>`;
   if (has && me) app.insertAdjacentHTML('beforeend', `<div class="card"><h3>Menu akun</h3><div class="row"><a class="btn sec" href="#/orders">🛒 Pesanan saya (sebagai pembeli)</a><a class="btn sec" href="#/new-shop">➕ Daftarkan bengkel baru</a></div>${myShops.length ? '<p class="mut">Bengkel Anda:</p><div class="row">' + myShops.map((x) => `<a class="btn" href="#/dash/${esc(x.id)}">🔧 ${esc(x.name)}</a>`).join('') + '</div>' : ''}</div>`);
   if (has) {
     $('#login').onclick = guard(async () => { await login(); updateNav(); toast('Login berhasil'); });
-    $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ uid: LS.get('bk.uid'), pub: LS.get('bk.pub'), priv: LS.get('bk.priv') })], { type: 'application/json' })); a.download = 'bengkelmarket-kunci.json'; a.click(); };
-    $('#del').onclick = () => { if (confirm('Hapus kunci dari perangkat ini? Pastikan sudah punya cadangan.')) { ['bk.priv', 'bk.pub', 'bk.uid'].forEach(LS.del); token = me = null; updateNav(); viewAccount(); } };
+    $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ uid: LS.get('bk.uid'), pub: LS.get('bk.pub'), priv: LS.get('bk.priv') })], { type: 'application/json' })); a.download = 'bengkelmarket-akun.json'; a.click(); };
+    $('#del').onclick = () => { if (confirm('Hapus akun dari perangkat ini? Pastikan sudah punya cadangan.')) { ['bk.priv', 'bk.pub', 'bk.uid'].forEach(LS.del); token = me = null; updateNav(); viewAccount(); } };
   } else {
     $('#create').onclick = guard(async () => { $('#create').disabled = true; try { await createAccount((m) => $('#msg').textContent = m); updateNav(); toast('Akun dibuat'); viewAccount(); } finally { $('#create') && ($('#create').disabled = false); } });
     $('#imp').onchange = guard(async (e) => { const j = JSON.parse(await e.target.files[0].text()); if (!j.priv || !j.pub || !j.uid) throw new Error('Berkas tidak valid'); LS.set('bk.priv', j.priv); LS.set('bk.pub', j.pub); LS.set('bk.uid', j.uid); await login(); updateNav(); viewAccount(); });
@@ -602,8 +621,17 @@ async function viewMyOrders() {
     app.innerHTML = '<h1>Pesanan saya</h1>' + (list.length ? list.map((o) => `<div class="card"><div class="row"><b>${esc(o.shopName)}</b><span class="badge b-${esc(o.status)}">${esc(stLabel(o))}</span>${payBadge(o.payment)}<span class="mut">${esc(fmtTime(o.created))}</span></div>
     <div>${o.items.map((i) => `${esc(i.name)} × ${i.qty}`).join(', ')}</div><div class="price">${rp(o.total)}</div>${orderInfo(o)}
     <div class="row">${o.status === 'dikirim' ? `<button data-ok="${o.id}" data-shop="${esc(o.shopId)}">✅ Sudah diterima</button>` : ''}${o.status === 'baru' ? `<button class="danger" data-cx="${o.id}" data-shop="${esc(o.shopId)}">Batalkan pesanan</button>` : ''}${o.status === 'diproses' ? '<span class="mut">Bengkel sedang memproses. Tombol “Sudah diterima” muncul saat barang diantar / siap.</span>' : ''}</div>
+    ${o.status === 'selesai' ? (o.review ? `<div class="reply"><b>Ulasan Anda</b> ${stars(o.review.rating)}${o.review.text ? '<br>' + esc(o.review.text) : ''}${o.review.reply ? `<br><b>💬 Balasan penjual:</b> ${esc(o.review.reply)}` : ''}</div>` : `<div class="row"><button data-rv="${o.id}" data-shop="${esc(o.shopId)}">⭐ Beri ulasan</button></div><div id="rv-${o.id}"></div>`) : ''}
     <div class="row"><button class="sec" data-oc="${o.id}" data-tid="${esc(o.tid)}" data-shop="${esc(o.shopId)}">💬 Chat bengkel tentang pesanan ini</button><a class="btn sec" href="#/shop/${esc(o.shopId)}">Lihat bengkel</a></div><div id="oc-${o.id}"></div></div>`).join('') : '<p class="mut">Belum ada pesanan.</p>');
     document.querySelectorAll('[data-oc]').forEach((b) => b.onclick = guard(() => toggleChat(b, b.dataset.shop, 'buyer', [])));
+    document.querySelectorAll('[data-rv]').forEach((b) => b.onclick = () => {
+      const box = $('#rv-' + b.dataset.rv); if (box.innerHTML) { box.innerHTML = ''; return; }
+      let rate = 5;
+      box.innerHTML = `<div class="rvform"><div class="pick5">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" class="star on">★</button>`).join('')}<span class="mut" id="rvlbl">Sangat puas</span></div><textarea id="rvt" maxlength="500" placeholder="Ceritakan kualitas barang dan pelayanan bengkel…"></textarea><button id="rvgo">Kirim ulasan</button></div>`;
+      const lbl = ['', 'Sangat kecewa', 'Kurang puas', 'Cukup', 'Puas', 'Sangat puas'];
+      box.querySelectorAll('[data-n]').forEach((st) => st.onclick = () => { rate = +st.dataset.n; box.querySelectorAll('[data-n]').forEach((x) => x.classList.toggle('on', +x.dataset.n <= rate)); $('#rvlbl').textContent = lbl[rate]; });
+      $('#rvgo').onclick = guard(async () => { await api(`/api/shops/${b.dataset.shop}/orders/${b.dataset.rv}/review`, 'POST', { rating: rate, text: $('#rvt').value }); toast('Terima kasih atas ulasan Anda!'); render(await api('/api/my/orders')); });
+    });
     document.querySelectorAll('[data-ok]').forEach((b) => b.onclick = guard(async () => { if (!confirm('Pastikan barang sudah benar-benar Anda terima (dan sudah dibayar bila COD). Lanjut tandai selesai?')) return; await api(`/api/shops/${b.dataset.shop}/orders/${b.dataset.ok}/confirm`, 'POST', {}); toast('Pesanan selesai. Terima kasih!'); render(await api('/api/my/orders')); }));
     document.querySelectorAll('[data-cx]').forEach((b) => b.onclick = guard(async () => { if (!confirm('Batalkan pesanan ini?')) return; await api(`/api/shops/${b.dataset.shop}/orders/${b.dataset.cx}/cancel`, 'POST', {}); toast('Pesanan dibatalkan'); render(await api('/api/my/orders')); }));
     if (window.justOrdered && list.length) { window.justOrdered = false; document.querySelector('[data-oc]').click(); }

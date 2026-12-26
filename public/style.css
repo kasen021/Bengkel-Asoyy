@@ -148,3 +148,27 @@ a.inb.new{border-color:var(--ac);background:#fff6ee}
 .msg audio{max-width:100%;height:36px;margin-top:4px}
 #vn.rec{background:#e5484d;color:#fff;animation:pulse 1s infinite}
 .badge.b-selesai{background:#dcf5e3;color:#14612b}.badge.b-ditolak,.badge.b-dibatalkan{background:#fde2e2;color:#9b1c1c}.badge.b-dikirim{background:#e0ecff;color:#1d4ed8}
+/* v14: rating, ulasan, terjual — gaya toko online */
+.stars{color:#ffb400;letter-spacing:1px;font-size:15px}.stars i{font-style:normal;color:#e3dccf}
+.rt{color:#ff8a00;font-weight:800}.sep{color:#cfc7b8;margin:0 6px}
+.shoprate,.prate{display:flex;align-items:center;flex-wrap:wrap;font-size:13px;margin:4px 0}
+.statbar{display:flex;gap:0;background:linear-gradient(135deg,#fff3e6,#ffe3c4);border-radius:14px;margin:6px 0 10px;overflow:hidden;border:1px solid #f5d3ab}
+.statbar>*{flex:1;text-align:center;padding:10px 4px;display:flex;flex-direction:column;gap:2px;border-right:1px solid #f5d3ab}.statbar>*:last-child{border:0}
+.statbar b{font-size:18px;color:#d9560b}.statbar span{font-size:12px;color:var(--mut)}.statbar .lk{cursor:pointer}
+.sortbar{align-items:center;margin:8px 0}.sortbar button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+#prods{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+#prods .prod{flex-direction:column;padding:0;overflow:hidden;gap:0;margin:0}
+#prods .prod img.ph,#prods .prod .ph.none{width:100%;height:auto;aspect-ratio:1;border-radius:0;box-shadow:none}
+#prods .prod .pb{padding:10px;display:flex;flex-direction:column;gap:3px;width:100%}
+#prods .prod h3{font-size:14px;line-height:1.3;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#prods .prod .row:first-child{display:block}#prods .prod .row:first-child .badge{display:none}
+#prods .prod button{width:100%;margin-top:4px}
+.revsum{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.revsum .big{text-align:center}.revsum .big b{font-size:38px;color:#ff8a00;line-height:1}.revsum .big span{display:block;font-size:12px;color:var(--mut)}
+.bars{flex:1;min-width:180px}.bar{display:flex;align-items:center;gap:8px;font-size:12px;margin:3px 0}.bar>div{flex:1;height:8px;background:#f0e9dc;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:#ffb400}
+.rev{padding:10px 0;border-bottom:1px dashed var(--line)}.rev:last-child{border:0}.rev p{margin:6px 0}
+.vf{color:var(--ok);font-size:12px;font-weight:700}
+.reply{background:#fff4e6;border-left:3px solid var(--ac);padding:8px 10px;border-radius:8px;margin:6px 0;font-size:13px}
+.rvform{background:#fffaf3;border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0}
+.pick5{display:flex;align-items:center;gap:2px;margin-bottom:6px}.pick5 .star{background:none;border:0;box-shadow:none;font-size:30px;padding:0 3px;color:#e3dccf;cursor:pointer;width:auto}.pick5 .star.on{color:#ffb400}
+

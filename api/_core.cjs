@@ -268,6 +268,13 @@ R('GET', '/api/health', async () => {
   return out;
 });
 R('GET', '/api/meta', () => ({ categories: CATEGORIES, today: todayWIB() }));
+/* --- ulasan, rating, terjual (data publik, hanya alias pembeli) --- */
+const revDb = (id) => { const d = plainRead(id, 'reviews', null); return d && Array.isArray(d.list) ? d : { sold: {}, list: [] }; };
+function revSummary(db) {
+  const c = db.list.length, dist = [0, 0, 0, 0, 0];
+  for (const r of db.list) dist[r.rating - 1]++;
+  return { avg: c ? +(db.list.reduce((a, r) => a + r.rating, 0) / c).toFixed(1) : 0, count: c, dist, sold: Object.values(db.sold).reduce((a, b) => a + b, 0) };
+}
 R('GET', '/api/shops', ({ url }) => {
   const q = (url.searchParams.get('q') || '').toLowerCase().slice(0, 60);
   const lat = parseFloat(url.searchParams.get('lat')), lng = parseFloat(url.searchParams.get('lng'));
@@ -278,7 +285,7 @@ R('GET', '/api/shops', ({ url }) => {
     const todays = prods.filter((p) => p.date === today && p.stock > 0);
     return {
       id, name: m.name, address: m.address, lat: m.lat, lng: m.lng, description: m.description,
-      productsToday: todays.length,
+      productsToday: todays.length, rating: revSummary(revDb(id)),
       adminsOnline: Object.values(admins(id)).filter((a) => a.status === 'online').length,
       distanceKm: geo ? +haversine(lat, lng, m.lat, m.lng).toFixed(2) : null,
       _hay: (m.name + ' ' + m.address + ' ' + prods.map((p) => p.name).join(' ')).toLowerCase(),
@@ -286,7 +293,10 @@ R('GET', '/api/shops', ({ url }) => {
   });
   if (q) list = list.filter((s) => s._hay.includes(q));
   list.forEach((s) => delete s._hay);
-  list.sort((a, b) => (geo ? a.distanceKm - b.distanceKm : b.productsToday - a.productsToday));
+  const sort = url.searchParams.get('sort');
+  if (sort === 'rating') list.sort((a, b) => b.rating.avg - a.rating.avg || b.rating.count - a.rating.count);
+  else if (sort === 'sold') list.sort((a, b) => b.rating.sold - a.rating.sold);
+  else list.sort((a, b) => (geo ? a.distanceKm - b.distanceKm : b.productsToday - a.productsToday));
   return list.slice(0, 200);
 });
 R('POST', '/api/shops', ({ body, uid, ip }) => {
@@ -308,10 +318,14 @@ R('POST', '/api/shops', ({ body, uid, ip }) => {
   return { id };
 }, true);
 R('GET', '/api/shops/:id', ({ params, uid }) => {
-  const m = shopOf(params.id);
+  const m = shopOf(params.id), rv = revDb(m.id);
+  const products = plainRead(m.id, 'products', []).map((p) => {
+    const rs = rv.list.filter((r) => r.items.some((i) => i.id === p.id));
+    return { ...p, sold: rv.sold[p.id] || 0, rcount: rs.length, ravg: rs.length ? +(rs.reduce((a, r) => a + r.rating, 0) / rs.length).toFixed(1) : 0 };
+  });
   return {
     id: m.id, name: m.name, address: m.address, description: m.description, contact: m.contact || '', lat: m.lat, lng: m.lng,
-    products: plainRead(m.id, 'products', []), admins: publicAdmins(m.id),
+    products, rating: revSummary(rv), admins: publicAdmins(m.id),
     isAdmin: isAdmin(m.id, uid), isOwner: m.ownerId === uid, today: todayWIB(),
   };
 });
@@ -500,6 +514,7 @@ R('POST', '/api/shops/:id/orders/:oid/confirm', ({ params, uid }) => {
   if (o.status === 'selesai') return { ok: true };
   if (o.status !== 'dikirim') throw bad('Belum bisa dikonfirmasi: bengkel belum menandai barang dikirim / siap diserahkan');
   o.status = 'selesai'; o.doneAt = Date.now(); encWrite(params.id, 'orders', db);
+  const rv = revDb(params.id); for (const it of o.items) rv.sold[it.productId] = (rv.sold[it.productId] || 0) + it.qty; plainWrite(params.id, 'reviews', rv);
   noteChat(params.id, { ...o, buyerId: uid }, '🎉 Pembeli mengonfirmasi barang sudah diterima. Pesanan #' + o.id + ' selesai.');
   return { ok: true };
 }, true);
@@ -511,11 +526,39 @@ R('POST', '/api/shops/:id/orders/:oid/cancel', ({ params, uid }) => {
   noteChat(params.id, { ...o, buyerId: uid }, '🚫 Pembeli membatalkan pesanan #' + o.id + '.');
   return { ok: true };
 }, true);
+R('GET', '/api/shops/:id/reviews', ({ params, uid }) => {
+  shopOf(params.id);
+  const rv = revDb(params.id);
+  return { ...revSummary(rv), isAdmin: isAdmin(params.id, uid), list: rv.list.slice(-100).reverse().map((r) => ({ id: r.id, alias: r.alias, rating: r.rating, text: r.text, items: r.items.map((i) => i.name), t: r.t, reply: r.reply, replyT: r.replyT })) };
+});
+R('POST', '/api/shops/:id/orders/:oid/review', ({ params, body, uid }) => {
+  if (!allow('rev:' + uid, 30, 3600e3)) throw new HttpError(429, 'Terlalu banyak ulasan, coba lagi nanti');
+  const { o } = buyerOrder(params, uid);
+  if (o.status !== 'selesai') throw bad('Ulasan hanya bisa diberikan setelah pesanan selesai (setelah Anda menekan "Sudah diterima")');
+  const rating = num(body.rating, 1, 5, true), text = str(body.text ?? '', 500);
+  const rv = revDb(params.id);
+  if (rv.list.some((r) => r.oid === o.id)) throw bad('Pesanan ini sudah Anda ulas');
+  if (rv.list.length >= 3000) rv.list.shift();
+  rv.list.push({ id: rid(4), oid: o.id, alias: buyerAlias(params.id, uid), rating, text, items: o.items.map((i) => ({ id: i.productId, name: i.name })), t: Date.now(), reply: '', replyT: 0 });
+  plainWrite(params.id, 'reviews', rv);
+  return { ok: true };
+}, true);
+R('POST', '/api/shops/:id/reviews/:rid/reply', ({ params, body, uid }) => {
+  needAdmin(params.id, uid);
+  const rv = revDb(params.id), r = rv.list.find((x) => x.id === params.rid);
+  if (!r) throw new HttpError(404, 'Ulasan tidak ditemukan');
+  r.reply = str(body.text ?? '', 300); r.replyT = r.reply ? Date.now() : 0;
+  plainWrite(params.id, 'reviews', rv);
+  return { ok: true };
+}, true);
 R('GET', '/api/my/orders', ({ uid }) => {
   const out = [];
   for (const [id, m] of shops) {
-    for (const o of encRead(id, 'orders', { orders: [] }).orders) {
-      if (o.buyerId === uid) out.push({ ...o, tid: o.tid || '', buyerId: undefined, shopId: id, shopName: m.name });
+    const mine = encRead(id, 'orders', { orders: [] }).orders.filter((o) => o.buyerId === uid);
+    const rl = mine.length ? revDb(id).list : [];
+    for (const o of mine) {
+      const rr = rl.find((r) => r.oid === o.id);
+      out.push({ ...o, tid: o.tid || '', buyerId: undefined, shopId: id, shopName: m.name, review: rr ? { rating: rr.rating, text: rr.text, reply: rr.reply } : null });
     }
   }
   return out.sort((a, b) => b.created - a.created);
